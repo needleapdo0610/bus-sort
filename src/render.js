@@ -1,6 +1,6 @@
 import {
-  PALETTE, PERSON_SIZE, paintBadge, paintCar, paintField, paintGarage, paintHelicopter, paintPerson, paintSeatCounter,
-  paintSlot, roundRect,
+  PALETTE, PERSON_SIZE, paintBadge, paintCar, paintField, paintGarage, paintGoSign, paintHelicopter, paintPerson, paintPuff,
+  paintSeatCounter, paintSlot, roundRect,
 } from './art.js';
 import { ENTRY_ROW, LANES, RING_ROWS, STATUS } from './engine.js';
 import { lotBounds } from './generator.js';
@@ -9,8 +9,11 @@ import { CAR_TYPES } from './geometry.js';
 const MIN_LOT_SPAN = 52;
 const SLOT_COLUMNS = 7;
 const SLOT_TILT = 0.3;
-const ROAD_ROWS = 14;
-const EXIT_ANGLE = Math.PI / 2;
+export const ROAD_ROWS = 18;
+const EXIT_ANGLE = Math.PI / 2 - 0.35;
+const CORNER = 26;
+const STEP_TIME = 90;
+const WAITING_ROW = 2.6;
 
 export const SLOT_HEADING = -Math.PI / 2 - SLOT_TILT;
 
@@ -35,7 +38,44 @@ function buildRing(cx, cy, outerX, outerY) {
     while (k < steps && samples[k].length < wanted) k++;
     angles.push(samples[k].angle);
   }
-  return { cx, cy, outerX, outerY, innerX, innerY, gate: outerX * 0.2, angles, spacing: length / RING_ROWS };
+  return { cx, cy, outerX, outerY, innerX, innerY, gate: outerX * 0.27, angles, spacing: length / RING_ROWS };
+}
+
+export function smoothPath(corners) {
+  const path = [];
+  let length = 0;
+  const add = (x, y) => {
+    const last = path.at(-1);
+    const step = last ? Math.hypot(x - last.x, y - last.y) : 0;
+    if (last && step < 0.01) return;
+    length += step;
+    path.push({ x, y, length });
+  };
+  corners.forEach((corner, i) => {
+    const before = corners[i - 1];
+    const after = corners[i + 1];
+    if (!before || !after) return add(corner.x, corner.y);
+    const into = Math.hypot(corner.x - before.x, corner.y - before.y);
+    const out = Math.hypot(after.x - corner.x, after.y - corner.y);
+    if (!into || !out) return;
+    const cut = Math.min(CORNER, into / 2, out / 2);
+    const from = { x: mix(corner.x, before.x, cut / into), y: mix(corner.y, before.y, cut / into) };
+    const to = { x: mix(corner.x, after.x, cut / out), y: mix(corner.y, after.y, cut / out) };
+    for (let k = 0; k <= 8; k++) {
+      const t = k / 8;
+      add(mix(mix(from.x, corner.x, t), mix(corner.x, to.x, t), t), mix(mix(from.y, corner.y, t), mix(corner.y, to.y, t), t));
+    }
+  });
+  return { path, length };
+}
+
+export function pointOn(path, travelled) {
+  const next = path.findIndex((p) => p.length >= travelled);
+  const i = next < 0 ? path.length - 1 : Math.max(1, next);
+  const a = path[i - 1];
+  const b = path[i];
+  const t = Math.min(1, Math.max(0, (travelled - a.length) / (b.length - a.length)));
+  return { x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), heading: Math.atan2(b.y - a.y, b.x - a.x) };
 }
 
 export class Renderer {
@@ -59,7 +99,7 @@ export class Renderer {
     const outerY = ringHeight / 2 - 5;
     this.ring = buildRing(width / 2, top + ringHeight / 2, Math.min(width * 0.37, outerY * 1.72), outerY);
     this.road = this.buildRoad();
-    this.personScale = Math.min(1.25, this.ring.spacing / 17);
+    this.personScale = Math.min(1.25, (this.ring.outerX - this.ring.innerX) / 54);
 
     const yardTop = top + ringHeight + 4;
     const slotHeight = Math.min(66, Math.max(48, usable * 0.095));
@@ -124,6 +164,15 @@ export class Renderer {
     const heading = Math.atan2(b.y - a.y, b.x - a.x);
     const side = (lane / (LANES - 1) - 0.5) * width * 0.7;
     return { x: mix(a.x, b.x, t) - Math.sin(heading) * side, y: mix(a.y, b.y, t) + Math.cos(heading) * side };
+  }
+
+  boardingRoute(lane, slotIndex, slotCount) {
+    const start = this.ringSpot(0, lane);
+    const seat = this.slotPose(slotIndex, slotCount);
+    const ahead = CAR_TYPES.l.length * seat.scale * 0.2;
+    const end = { x: seat.x + Math.cos(seat.heading) * ahead, y: seat.y + Math.sin(seat.heading) * ahead };
+    const gateX = this.ring.cx + Math.max(-1, Math.min(1, (end.x - this.ring.cx) / 90)) * this.ring.gate * 0.6;
+    return { start, via: { x: gateX, y: this.ring.cy + this.ring.outerY }, end };
   }
 
   slotCenter(index, count) {
@@ -211,12 +260,12 @@ export class Renderer {
     this.ctx.drawImage(entry.canvas, x - entry.width / 2, y - entry.height / 2, entry.width, entry.height);
   }
 
-  drawCar({ type, color, mystery }, pose, { cached = false } = {}) {
+  drawCar({ type, color, mystery }, pose, { cached = false, arrow = true } = {}) {
     const { heading, scale } = pose;
-    const render = (ctx) => paintCar(ctx, { type, color, mystery, heading, scale });
+    const render = (ctx) => paintCar(ctx, { type, color, mystery, heading, scale, arrow });
     if (cached) {
       const size = (CAR_TYPES[type].length + 6) * scale + 14;
-      const key = `${type}|${mystery ? 'x' : color}|${heading.toFixed(3)}|${scale.toFixed(3)}`;
+      const key = `${type}|${mystery ? 'x' : color}|${heading.toFixed(3)}|${scale.toFixed(3)}|${arrow}`;
       this.drawSprite(this.sprite(key, size, size, render), pose.x, pose.y);
       return;
     }
@@ -226,39 +275,68 @@ export class Renderer {
     this.ctx.restore();
   }
 
-  drawPerson(color, x, y, size = 1) {
+  drawPerson(color, x, y, step, { size = 1, lean = 0, alpha = 1 } = {}) {
+    const { ctx } = this;
     const grow = this.personScale;
     const width = PERSON_SIZE.width * grow;
     const height = PERSON_SIZE.height * grow;
-    const entry = this.sprite(`person|${color}`, width, height, (ctx) => {
-      ctx.scale(grow, grow);
-      paintPerson(ctx, color);
+    const entry = this.sprite(`person|${color}|${step}`, width, height, (c) => {
+      c.scale(grow, grow);
+      paintPerson(c, color, step);
     });
-    this.ctx.drawImage(entry.canvas, x - (width * size) / 2, y - height * size * 0.62, width * size, height * size);
+    if (!lean && alpha === 1) {
+      ctx.drawImage(entry.canvas, x - width / 2, y - height * 0.62, width, height);
+      return;
+    }
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(lean);
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(entry.canvas, (-width * size) / 2, -height * size * 0.62, width * size, height * size);
+    ctx.restore();
   }
 
-  drawPassengers({ game, ringPhase, entering, roadOffset }) {
+  drawPassengers({ game, ringPhase, entering, roadOffset, leadCell, time }) {
     const crowd = [];
+    const stepOf = (seed) => (Math.floor(time / STEP_TIME) + seed) % 4;
+    let sign = null;
     game.ring.forEach((color, cell) => {
       if (color < 0) return;
       const lane = cell % LANES;
       const row = (Math.floor(cell / LANES) - game.exitRow + RING_ROWS) % RING_ROWS;
       const spot = this.ringSpot(row - ringPhase, lane);
       if (entering.has(cell)) {
-        const from = this.roadSpot(1, LANES - 1 - lane);
+        const from = this.roadSpot(WAITING_ROW, LANES - 1 - lane);
         spot.x = mix(from.x, spot.x, ringPhase);
         spot.y = mix(from.y, spot.y, ringPhase);
       }
-      crowd.push({ color, ...spot });
+      if (cell === leadCell) sign = spot;
+      crowd.push({ color, step: stepOf(cell * 3), ...spot });
     });
     const firstRow = Math.floor(game.head / LANES);
     const last = Math.min(game.queue.length, (firstRow + ROAD_ROWS) * LANES);
     for (let i = game.head; i < last; i++) {
-      const spot = this.roadSpot(Math.floor(i / LANES) - firstRow + 1 + roadOffset, LANES - 1 - (i % LANES));
-      if (spot) crowd.push({ color: game.queue[i], ...spot });
+      const spot = this.roadSpot(Math.floor(i / LANES) - firstRow + WAITING_ROW + roadOffset, LANES - 1 - (i % LANES));
+      if (!spot) continue;
+      if (game.head === 0 && i === 1) sign = spot;
+      crowd.push({ color: game.queue[i], step: roadOffset > 0 ? stepOf(i * 3) : 0, ...spot });
     }
     crowd.sort((a, b) => a.y - b.y);
-    for (const p of crowd) this.drawPerson(p.color, p.x, p.y);
+    for (const p of crowd) this.drawPerson(p.color, p.x, p.y, p.step);
+    if (!sign) return;
+    this.ctx.save();
+    this.ctx.translate(sign.x, sign.y - 8);
+    paintGoSign(this.ctx);
+    this.ctx.restore();
+  }
+
+  drawPuff({ x, y, r, age, life }) {
+    const size = r * (age < 60 ? 0.5 + age / 120 : 1 - (age - 60) / (life - 60));
+    if (size <= 0.2) return;
+    this.ctx.save();
+    this.ctx.translate(x, y);
+    paintPuff(this.ctx, size);
+    this.ctx.restore();
   }
 
   drawBadge(car, pose, kind) {
@@ -303,7 +381,7 @@ export class Renderer {
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(-SLOT_TILT);
-      paintSlot(ctx, w, h, i >= count);
+      paintSlot(ctx, w, h, { spare: i >= count, reserved: i < count && game.status[game.slots[i]] === STATUS.TRANSIT });
       ctx.restore();
     }
 
@@ -332,12 +410,22 @@ export class Renderer {
     game.slots.forEach((id, i) => {
       if (id < 0 || game.status[id] !== STATUS.PARKED) return;
       const pose = this.slotPose(i, game.slots.length);
-      this.drawCar(look(id), pose, { cached: true });
+      this.drawCar(look(id), pose, { cached: true, arrow: false });
       ctx.save();
       ctx.translate(pose.x + 6, this.slotArea.y + this.slotArea.h + 13);
-      paintSeatCounter(ctx, game.seatsLeft(id), game.colors[id], this.slotCenter(i, count).pitch - 3);
+      paintSeatCounter(ctx, game.seatsLeft(id) + (scene.boarding.get(id) ?? 0), game.colors[id], this.slotCenter(i, count).pitch - 3);
       ctx.restore();
     });
+    for (const p of scene.puffs) if (!p.above) this.drawPuff(p);
+    for (const { id, slot, pose } of scene.leaving) {
+      this.drawCar(look(id), pose, { arrow: false });
+      const seats = scene.boarding.get(id) ?? 0;
+      if (!seats) continue;
+      ctx.save();
+      ctx.translate(pose.x + 6, this.slotArea.y + this.slotArea.h + 13);
+      paintSeatCounter(ctx, seats, game.colors[id], this.slotCenter(slot, count).pitch - 3);
+      ctx.restore();
+    }
     for (const mover of scene.movers) {
       this.drawCar(look(mover.id), mover.pose);
       if (!mover.airlift) continue;
@@ -346,11 +434,13 @@ export class Renderer {
       paintHelicopter(ctx, time);
       ctx.restore();
     }
-    for (const w of scene.walkers) this.drawPerson(w.color, w.x, w.y, w.size);
+    for (const w of scene.walkers) this.drawPerson(w.color, w.x, w.y, Math.floor(time / 60 + w.seed) % 4, w);
+    for (const p of scene.puffs) if (p.above) this.drawPuff(p);
     for (const c of scene.confetti) {
       ctx.save();
       ctx.translate(c.x, c.y);
       ctx.rotate(c.spin);
+      ctx.scale(0.5, 0.5 * Math.cos(c.spin * 1.7));
       ctx.fillStyle = PALETTE[c.color].top;
       ctx.fillRect(-4, -2.5, 8, 5);
       ctx.restore();

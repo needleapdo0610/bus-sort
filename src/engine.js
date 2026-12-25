@@ -4,8 +4,8 @@ export const STATUS = { HIDDEN: 0, LOT: 1, TRANSIT: 2, PARKED: 3, GONE: 4 };
 export const BASE_SLOTS = 4;
 export const MAX_SLOTS = 10;
 export const LANES = 4;
-export const RING_ROWS = 24;
-export const ENTRY_ROW = 9;
+export const RING_ROWS = 30;
+export const ENTRY_ROW = 10;
 
 export class Game {
   constructor(level, saved) {

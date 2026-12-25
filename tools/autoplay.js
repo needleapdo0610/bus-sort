@@ -31,6 +31,6 @@ export async function autoplay(number) {
     }
     await wait(60);
   }
-  await wait(1800);
+  await wait(3500);
   return { number, cars: level.cars.length, won: !$('overlay').hidden && $('dialog-title').textContent === '過關！' };
 }

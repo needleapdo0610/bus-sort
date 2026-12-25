@@ -15,9 +15,9 @@ const CANDIDATES = 16;
 
 const TIER_TUNING = [
   { runs: [3, 6], spread: 8 },
-  { runs: [2, 6], spread: 20 },
-  { runs: [2, 5], spread: 32 },
-  { runs: [2, 4], spread: 44 },
+  { runs: [2, 6], spread: 28 },
+  { runs: [2, 5], spread: 45 },
+  { runs: [2, 4], spread: 62 },
 ];
 
 const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));

@@ -67,7 +67,7 @@ function traceBody(ctx, L, W) {
   ctx.closePath();
 }
 
-export function paintCar(ctx, { type, color, mystery, heading, scale }) {
+export function paintCar(ctx, { type, color, mystery, heading, scale, arrow }) {
   const paint = mystery ? MYSTERY : PALETTE[color];
   const L = CAR_TYPES[type].length * scale;
   const W = CAR_TYPES[type].width * scale;
@@ -117,7 +117,7 @@ export function paintCar(ctx, { type, color, mystery, heading, scale }) {
       fillRound(ctx, place * L - size / 2 + 1, -size / 2 + 1, size - 2, size - 2, size * 0.16, paint.top);
     }
     const reach = L * { s: 0.23, m: 0.19, l: 0.16 }[type];
-    paintArrow(ctx, mystery ? L * 0.08 : L * { s: -0.09, m: 0.02, l: 0.08 }[type], W * 0.2, reach, paint.dark);
+    if (arrow) paintArrow(ctx, mystery ? L * 0.08 : L * { s: -0.09, m: 0.02, l: 0.08 }[type], W * 0.2, reach, paint.dark);
     if (mystery) paintQuestionMark(ctx, -L * 0.29, heading, W * 0.55, paint.dark);
   });
 }
@@ -158,33 +158,58 @@ function paintQuestionMark(ctx, x, heading, size, outline) {
   ctx.restore();
 }
 
-export const PERSON_SIZE = { width: 24, height: 32 };
+export const PERSON_SIZE = { width: 26, height: 36 };
 
-export function paintPerson(ctx, color) {
+export function paintPerson(ctx, color, step) {
   const paint = PALETTE[color];
+  const swing = [0, 1, 0, -1][step];
+  const bob = step % 2 ? -0.9 : 0;
   ctx.beginPath();
-  ctx.ellipse(-0.5, 12.2, 8, 2.8, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(40,40,70,.3)';
+  ctx.ellipse(-1.5, 12, 9, 3.6, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(38,38,66,.34)';
   ctx.fill();
 
-  for (const side of [-1, 1]) fillRound(ctx, side * 3 - 2.6, 6, 5.2, 7, 2.6, paint.side);
+  for (const side of [-1, 1]) {
+    const lift = side * swing;
+    fillRound(ctx, side * 3.1 - 2.5, 5.5 - Math.max(0, lift) * 2.4, 5, 8 + Math.min(0, lift) * -0.8, 2.5, paint.side);
+  }
+  ctx.translate(0, bob);
   for (const side of [-1, 1]) {
     ctx.save();
-    ctx.translate(side * 5.6, -0.5);
-    ctx.rotate(side * -0.35);
-    fillRound(ctx, -2.2, 0, 4.4, 8, 2.2, gradient(ctx, 0, 0, 0, 8, paint.top, paint.side));
+    ctx.translate(side * 5.2, 1);
+    ctx.rotate(side * (-0.55 - 0.35 * side * swing));
+    fillRound(ctx, -2, 0, 4, 7.6, 2, gradient(ctx, 0, 0, 0, 8, paint.top, paint.side));
     ctx.restore();
   }
-  fillRound(ctx, -6.2, -3, 12.4, 13, 5.6, paint.side);
-  fillRound(ctx, -5.8, -3, 11.6, 12.2, 5.4, gradient(ctx, -4, -3, 3, 9, paint.light, paint.top, paint.top));
+  fillRound(ctx, -5.8, -3, 11.6, 13, 5.2, gradient(ctx, 0, 0, 0, 10, paint.top, paint.side));
 
-  const head = ctx.createRadialGradient(-2.2, -9.6, 0.6, -0.4, -7, 7.6);
-  head.addColorStop(0, '#fff');
-  head.addColorStop(0.2, paint.light);
-  head.addColorStop(0.62, paint.top);
+  const head = ctx.createRadialGradient(0.4, -8.2, 0.5, 0, -7.2, 9.6);
+  head.addColorStop(0, paint.light);
+  head.addColorStop(0.42, paint.light);
+  head.addColorStop(0.78, paint.top);
   head.addColorStop(1, paint.side);
-  fillCircle(ctx, 0, -7, 7.2, paint.side);
-  fillCircle(ctx, 0, -7.1, 6.8, head);
+  fillRound(ctx, -8.1, -15.4, 16.2, 16, 6.6, head);
+}
+
+export function paintPuff(ctx, r) {
+  fillCircle(ctx, 0, r * 0.12, r, '#d9dbe8');
+  fillCircle(ctx, -r * 0.08, -r * 0.06, r * 0.88, '#fff');
+}
+
+export function paintGoSign(ctx) {
+  ctx.rotate(-0.08);
+  ctx.font = '900 21px ui-rounded, system-ui';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#6b2408';
+  ctx.lineWidth = 7;
+  ctx.strokeText('GO!', 0, 1.5);
+  ctx.strokeStyle = '#fff3cf';
+  ctx.lineWidth = 2.5;
+  ctx.strokeText('GO!', 0, 0);
+  ctx.fillStyle = gradient(ctx, 0, -9, 0, 9, '#ffc93d', '#f4701f');
+  ctx.fillText('GO!', 0, 0);
 }
 
 export function paintBadge(ctx, kind, pair, r) {
@@ -386,10 +411,10 @@ export function paintField(ctx, { width, height, ring, road, yardTop, lotTop }) 
   ctx.fillRect(0, lotTop + 4, width, 2);
 }
 
-export function paintSlot(ctx, w, h, spare) {
+export function paintSlot(ctx, w, h, { spare, reserved }) {
   ctx.save();
   roundRect(ctx, -w / 2, -h / 2, w, h, 5);
-  ctx.fillStyle = spare ? 'rgba(75,95,110,.55)' : '#6d7187';
+  ctx.fillStyle = spare ? 'rgba(75,95,110,.55)' : reserved ? '#8a5262' : '#6d7187';
   ctx.fill();
   ctx.strokeStyle = spare ? '#86d9a8' : '#fff';
   ctx.lineWidth = 2.4;

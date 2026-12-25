@@ -1,17 +1,25 @@
 import { BASE_SLOTS, Game, LANES, MAX_SLOTS, STATUS } from './engine.js';
 import { FEATURE_LEVELS, TIERS, generateLevel } from './generator.js';
-import { carBox, freeDistance, garageBox } from './geometry.js';
+import { CAR_TYPES, carBox, freeDistance, garageBox } from './geometry.js';
 import { shuffleCarColors } from './bots.js';
 import { createRng } from './rng.js';
-import { Renderer, SLOT_HEADING } from './render.js';
+import { ROAD_ROWS, Renderer, SLOT_HEADING, pointOn, smoothPath } from './render.js';
+import { celebrate } from './fireworks.js';
 import { setSoundEnabled, sounds, unlockAudio } from './audio.js';
 
 const SAVE_KEY = 'bus-sort-save-v1';
-const BOARD_FORMAT = 3;
+const BOARD_FORMAT = 4;
 const ROW_TIME = 140;
-const DRIVE_SPEED = 1.15;
-const WALK_TIME = 380;
-const WALK_STAGGER = 35;
+const HURRY_ROW_TIME = 65;
+const QUIET_ROWS = 2;
+const DRIVE_SPEED = 1.05;
+const RUN_SPEED = 0.34;
+const REVERSE_TIME = 260;
+const PAUSE_TIME = 120;
+const EXIT_ACCELERATION = 0.0034;
+const SMOKE_GAP = 7;
+const NOT_ENTERED = -1;
+const LEAD_PASSED = -2;
 
 const $ = (id) => document.getElementById(id);
 const renderer = new Renderer($('stage'));
@@ -88,8 +96,10 @@ function resumeSavedBoard() {
 function begin(nextGame) {
   game = nextGame;
   game.settleTransit();
+  const fresh = game.head === 0;
   scene = {
-    game, time: 0, ringPhase: 0, entering: new Set(), roadOffset: 0, settled: false, nudges: new Map(), bumps: [], movers: [], walkers: [], confetti: [],
+    game, time: 0, ringPhase: 0, entering: new Set(), roadOffset: fresh ? ROAD_ROWS : 0, runningIn: fresh, leadCell: NOT_ENTERED, quietRows: 0,
+    settled: false, nudges: new Map(), bumps: [], movers: [], leaving: [], walkers: [], boarding: new Map(), puffs: [], confetti: [],
     picking: false, hintCar: -1, finished: false, stuckShown: false,
   };
   setPicking(false);
@@ -184,14 +194,10 @@ function tapCar(id) {
   scene.settled = false;
   scene.nudges.delete(id);
   scene.bumps = scene.bumps.filter((b) => b.id !== id);
-  const points = airlift
-    ? [from, renderer.slotPose(result.slot, game.slots.length)]
-    : renderer.driveRoute(from, result.slot, game.slots.length);
-  const lengths = points.slice(1).map((p, i) => Math.hypot(p.x - points[i].x, p.y - points[i].y));
-  scene.movers.push({
-    id, points, lengths, airlift, arriving: true, slot: result.slot,
-    travelled: 0, total: lengths.reduce((a, b) => a + b, 0), fromScale: from.scale, pose: { ...from },
-  });
+  const mover = { id, airlift, slot: result.slot, from, slotCount: 0, travelled: 0, age: 0, smoked: 0, pose: { ...from } };
+  planRoute(mover);
+  scene.movers.push(mover);
+  if (!airlift) for (let i = 0; i < 6; i++) puff(from.x, from.y, { spread: 9, size: 6, life: 420 });
   (airlift ? sounds.tool : sounds.drive)();
   save();
   wake();
@@ -253,58 +259,112 @@ function finishTool() {
   wake();
 }
 
+function puff(x, y, { spread = 4, size = 4, life = 460, rise = 0, above = false } = {}) {
+  scene.puffs.push({
+    x: x + (Math.random() - 0.5) * spread * 2, y: y + (Math.random() - 0.5) * spread * 2,
+    r: size * (0.65 + Math.random() * 0.6), rise, above, age: 0, life: life * (0.8 + Math.random() * 0.4),
+  });
+}
+
+function trailSmoke(vehicle, distance) {
+  const { x, y, heading, scale } = vehicle.pose;
+  const back = (CAR_TYPES[game.level.cars[vehicle.id].type].length * scale) / 2;
+  for (vehicle.smoked += distance; vehicle.smoked > SMOKE_GAP; vehicle.smoked -= SMOKE_GAP) {
+    puff(x - Math.cos(heading) * back, y - Math.sin(heading) * back);
+  }
+}
+
+function planRoute(mover) {
+  mover.slotCount = game.slots.length;
+  const target = renderer.slotPose(mover.slot, mover.slotCount);
+  const corners = mover.airlift ? [mover.from, target] : renderer.driveRoute(mover.from, mover.slot, mover.slotCount);
+  const { path, length } = smoothPath(corners);
+  const approach = renderer.approach(target);
+  mover.path = path;
+  mover.total = length;
+  mover.lastLeg = mover.airlift ? 0 : Math.hypot(approach.x - target.x, approach.y - target.y);
+}
+
 function advanceMover(mover, dt) {
-  mover.travelled += dt * (mover.airlift ? 0.6 : DRIVE_SPEED);
-  if (mover.arriving) {
-    const target = renderer.slotPose(mover.slot, game.slots.length);
-    const last = mover.points.length - 1;
-    mover.points[last] = target;
-    if (!mover.airlift) mover.points[last - 1] = renderer.approach(target);
-  }
-  const progress = Math.min(1, mover.travelled / mover.total);
-  let left = progress * mover.total;
-  let index = 0;
-  while (index < mover.lengths.length - 1 && left > mover.lengths[index]) left -= mover.lengths[index++];
-  const a = mover.points[index];
-  const b = mover.points[index + 1];
-  const t = mover.lengths[index] ? Math.min(1, left / mover.lengths[index]) : 1;
-  mover.pose.x = a.x + (b.x - a.x) * t;
-  mover.pose.y = a.y + (b.y - a.y) * t;
-  const reversing = !mover.arriving && index === 0;
-  const wanted = mover.airlift || reversing ? SLOT_HEADING : Math.atan2(b.y - a.y, b.x - a.x);
+  if (mover.slotCount !== game.slots.length) planRoute(mover);
+  mover.age += dt;
+  const speed = mover.airlift ? 0.6 : DRIVE_SPEED * Math.min(1, 0.4 + mover.age / 200);
+  const occupied = scene.leaving.some((other) => other.slot === mover.slot && other.t < REVERSE_TIME);
+  const limit = occupied ? Math.max(mover.travelled, mover.total - mover.lastLeg - 60) : mover.total;
+  const before = mover.travelled;
+  mover.travelled = Math.min(limit, before + dt * speed);
+  const { x, y, heading } = pointOn(mover.path, mover.travelled);
+  const wanted = mover.airlift ? SLOT_HEADING : heading;
   const turn = Math.atan2(Math.sin(wanted - mover.pose.heading), Math.cos(wanted - mover.pose.heading));
-  if (mover.lengths[index] > 0.5) mover.pose.heading += turn * Math.min(1, dt / (mover.airlift ? 140 : 45));
-  if (mover.arriving) {
-    const endScale = renderer.slotPose(mover.slot, game.slots.length).scale;
-    mover.pose.scale = mover.fromScale + (endScale - mover.fromScale) * progress;
-  }
+  mover.pose.heading += turn * Math.min(1, dt / (mover.airlift ? 140 : 30));
+  const progress = mover.travelled / mover.total;
+  const endScale = renderer.slotPose(mover.slot, game.slots.length).scale;
+  mover.pose.scale = mover.from.scale + (endScale - mover.from.scale) * progress;
+  mover.pose.x = x;
+  mover.pose.y = y;
+  if (!mover.airlift) trailSmoke(mover, mover.travelled - before);
   return progress >= 1;
 }
 
-function departCar(id, slot) {
-  const pose = renderer.slotPose(slot, game.slots.length);
-  const back = renderer.approach(pose);
-  const side = pose.x < renderer.width / 2 ? -60 : renderer.width + 60;
-  const points = [pose, back, { x: side, y: back.y }];
-  const lengths = points.slice(1).map((p, i) => Math.hypot(p.x - points[i].x, p.y - points[i].y));
-  const wait = WALK_TIME + WALK_STAGGER * LANES;
-  scene.movers.push({ id, points, lengths, travelled: -wait * DRIVE_SPEED, total: lengths[0] + lengths[1], pose: { ...pose } });
+function celebrateFullCar({ pose }) {
+  const front = (CAR_TYPES.l.length * pose.scale) / 2;
+  const x = pose.x + Math.cos(pose.heading) * front * 0.7;
+  const y = pose.y + Math.sin(pose.heading) * front * 0.7;
+  for (let i = 0; i < 9; i++) puff(x, y, { spread: 11, size: 11, life: 560, rise: 0.035, above: true });
+  for (let i = 0; i < 30; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 0.03 + Math.random() * 0.13;
+    scene.confetti.push({
+      x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 0.05, spin: Math.random() * 6,
+      turn: (Math.random() - 0.5) * 0.02, color: i % 8, life: 700 + Math.random() * 400,
+    });
+  }
+  sounds.full();
+}
+
+const easeInOut = (t) => t * t * (3 - 2 * t);
+
+function advanceLeaving(car, dt) {
+  const slot = renderer.slotPose(car.slot, game.slots.length);
+  if (scene.boarding.get(car.id)) {
+    Object.assign(car.pose, slot);
+    return false;
+  }
+  if (car.t === 0) celebrateFullCar(car);
+  car.t += dt;
+  const corner = renderer.approach(slot);
+  const rest = { x: corner.x - CAR_TYPES.l.length * slot.scale * 0.3, y: corner.y };
+  const t = easeInOut(Math.min(1, car.t / REVERSE_TIME));
+  const before = car.pose.x;
+  car.pose.x = (1 - t) ** 2 * slot.x + 2 * t * (1 - t) * corner.x + t * t * rest.x;
+  car.pose.y = (1 - t) ** 2 * slot.y + 2 * t * (1 - t) * corner.y + t * t * rest.y;
+  car.pose.heading = SLOT_HEADING * (1 - t);
+  const driving = Math.max(0, car.t - REVERSE_TIME - PAUSE_TIME);
+  car.pose.x += 0.5 * EXIT_ACCELERATION * driving * driving;
+  trailSmoke(car, driving ? car.pose.x - before : dt * 0.12);
+  return car.pose.x > renderer.width + 60;
 }
 
 function turnRing() {
   const { boarded, entered } = game.turnRing();
   scene.entering = new Set(entered);
+  scene.quietRows = boarded.length ? 0 : scene.quietRows + 1;
   scene.roadOffset += entered.length / LANES;
+  if (scene.runningIn && scene.leadCell === NOT_ENTERED) scene.leadCell = entered[1] ?? NOT_ENTERED;
   for (const { id, slot, full, color, lane } of boarded) {
-    const start = renderer.ringSpot(0, lane);
-    scene.walkers.push({
-      color, start, end: renderer.slotPose(slot, game.slots.length), t: (-lane * WALK_STAGGER) / WALK_TIME, x: start.x, y: start.y, size: 1,
-    });
-    if (lane % 2 === 0) sounds.board(game.filled[id] / game.capacity(id));
-    if (full) {
-      departCar(id, slot);
-      sounds.full();
-    }
+    const route = renderer.boardingRoute(lane, slot, game.slots.length);
+    route.via.x += (Math.random() - 0.5) * 34;
+    route.via.y += (Math.random() - 0.5) * 22;
+    const distance = Math.hypot(route.end.x - route.start.x, route.end.y - route.start.y);
+    const duration = Math.max(300, distance / RUN_SPEED);
+    scene.walkers.push({ id, color, ...route, duration, seed: lane, t: (-lane * ROW_TIME) / LANES / duration, x: route.start.x, y: route.start.y });
+    scene.boarding.set(id, (scene.boarding.get(id) ?? 0) + 1);
+    if (full) scene.leaving.push({ id, slot, t: 0, smoked: 0, pose: { ...renderer.slotPose(slot, game.slots.length) } });
+  }
+  if (scene.leadCell >= 0 && Math.floor(scene.leadCell / LANES) === game.exitRow) scene.leadCell = LEAD_PASSED;
+  if (scene.runningIn && (boarded.length || !game.canEnter())) {
+    scene.runningIn = false;
+    scene.leadCell = LEAD_PASSED;
   }
   if (boarded.length) {
     scene.settled = false;
@@ -312,38 +372,50 @@ function turnRing() {
   }
 }
 
+function advanceWalker(walker, dt) {
+  walker.t += dt / walker.duration;
+  const t = Math.min(1, Math.max(0, walker.t));
+  const { start, via, end } = walker;
+  walker.x = (1 - t) ** 2 * start.x + 2 * t * (1 - t) * via.x + t * t * end.x;
+  walker.y = (1 - t) ** 2 * start.y + 2 * t * (1 - t) * via.y + t * t * end.y - Math.abs(Math.sin(t * Math.PI * 2)) * 5;
+  walker.lean = t > 0 ? Math.max(-0.28, Math.min(0.28, (end.x - start.x) / 200)) : 0;
+  const sinking = Math.max(0, (t - 0.86) / 0.14);
+  walker.size = 1 - 0.35 * sinking;
+  walker.alpha = 1 - 0.75 * sinking;
+  if (walker.t < 1) return true;
+  scene.boarding.set(walker.id, scene.boarding.get(walker.id) - 1);
+  sounds.board(game.filled[walker.id] / game.capacity(walker.id));
+  return false;
+}
+
 function advanceRing(dt) {
-  scene.ringPhase += dt / ROW_TIME;
+  const someoneComing = scene.quietRows >= QUIET_ROWS && (game.canBoard() || game.canEnter());
+  const rowTime = scene.runningIn || someoneComing ? HURRY_ROW_TIME : ROW_TIME;
+  const marching = scene.roadOffset;
+  scene.roadOffset = Math.max(0, marching - dt / rowTime);
+  if (scene.runningIn && scene.leadCell === NOT_ENTERED && marching > 0) return;
+  scene.ringPhase += dt / rowTime;
   while (scene.ringPhase >= 1) {
     scene.ringPhase -= 1;
     turnRing();
   }
-  scene.roadOffset = Math.max(0, scene.roadOffset - dt / ROW_TIME);
 }
 
 function update(dt) {
   scene.time += dt;
   scene.movers = scene.movers.filter((mover) => {
-    if (mover.travelled < 0) {
-      mover.travelled = Math.min(0, mover.travelled + dt * DRIVE_SPEED);
-      return true;
-    }
     if (!advanceMover(mover, dt)) return true;
-    if (mover.arriving) {
-      game.arrive(mover.id);
-      save();
-    }
+    game.arrive(mover.id);
+    save();
     return false;
   });
   advanceRing(dt);
-
-  scene.walkers = scene.walkers.filter((w) => {
-    w.t += dt / WALK_TIME;
-    const t = Math.min(1, Math.max(0, w.t));
-    w.x = w.start.x + (w.end.x - w.start.x) * t;
-    w.y = w.start.y + (w.end.y - w.start.y) * t - Math.sin(t * Math.PI) * 9;
-    w.size = 1 - 0.4 * t;
-    return w.t < 1;
+  scene.walkers = scene.walkers.filter((walker) => advanceWalker(walker, dt));
+  scene.leaving = scene.leaving.filter((car) => !advanceLeaving(car, dt));
+  scene.puffs = scene.puffs.filter((p) => {
+    p.age += dt;
+    p.y -= p.rise * dt;
+    return p.age < p.life;
   });
   scene.nudges.clear();
   scene.bumps = scene.bumps.filter((bump) => {
@@ -356,10 +428,11 @@ function update(dt) {
     c.x += c.vx * dt;
     c.y += c.vy * dt;
     c.spin += dt * c.turn;
-    return c.y < renderer.height + 20;
+    c.life -= dt;
+    return c.life > 0;
   });
 
-  const calm = !scene.movers.length && !scene.walkers.length;
+  const calm = !scene.movers.length && !scene.walkers.length && !scene.leaving.length;
   if (calm && !scene.settled && !scene.finished && !game.canBoard() && !game.canEnter()) {
     scene.settled = true;
     save();
@@ -371,12 +444,6 @@ function update(dt) {
 function finishLevel() {
   scene.finished = true;
   sounds.win();
-  for (let i = 0; i < 90; i++) {
-    scene.confetti.push({
-      x: Math.random() * renderer.width, y: -20 - Math.random() * 180, vx: (Math.random() - 0.5) * 0.12,
-      vy: 0.1 + Math.random() * 0.15, spin: Math.random() * 6, turn: (Math.random() - 0.5) * 0.02, color: i % 8,
-    });
-  }
   const { number, tier } = game.level;
   store.number = number + 1;
   store.level = store.state = undefined;
@@ -387,6 +454,7 @@ function finishLevel() {
     body: `第 ${number} 關（${TIERS[tier]}）完成，所有乘客都上車了`,
     actions: [{ label: '下一關', primary: true, run: () => startLevel(number + 1) }],
   });
+  celebrate($('fireworks'));
 }
 
 function showStuck() {
@@ -424,7 +492,7 @@ function openMenu() {
 
 function isBusy() {
   return (
-    scene.movers.length || scene.walkers.length || scene.bumps.length || scene.nudges.size || scene.confetti.length ||
+    scene.movers.length || scene.walkers.length || scene.leaving.length || scene.puffs.length || scene.bumps.length || scene.nudges.size || scene.confetti.length ||
     scene.picking || scene.hintCar >= 0 || game.waiting() > 0
   );
 }
