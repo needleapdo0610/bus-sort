@@ -295,7 +295,7 @@ function boardPassengers(dt) {
       return;
     }
     const start = renderer.queueHead();
-    scene.walkers.push({ color: boarded.color, index: game.head - 1, start, end: renderer.slotPose(boarded.slot, game.slots.length), t: 0, x: start.x, y: start.y, size: 1 });
+    scene.walkers.push({ color: boarded.color, start, end: renderer.slotPose(boarded.slot, game.slots.length), t: 0, x: start.x, y: start.y, size: 1 });
     scene.queueOffset += 1;
     sounds.board(game.filled[boarded.id] / game.capacity(boarded.id));
     if (boarded.full) {

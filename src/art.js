@@ -13,8 +13,6 @@ export const PALETTE = [
 const MYSTERY = { light: '#b9c1d0', top: '#838ca0', side: '#535b6e', dark: '#333a4a' };
 const PAIR_COLORS = ['#ffd23f', '#dfe8f5', '#ffa264'];
 const INK = '#27304a';
-const SKIN = ['#ffd9b8', '#f3bd92', '#c98a5e'];
-const HAIR = ['#4a3427', '#2b2530', '#8a5a2e'];
 
 export function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -52,7 +50,7 @@ const SHAPES = {
   l: { corner: 0.17, windshield: 0.44, rear: 0.465, windows: 6 },
 };
 
-export function paintCar(ctx, { type, color, mystery, heading, scale, showSeats }) {
+export function paintCar(ctx, { type, color, mystery, heading, scale }) {
   const paint = mystery ? MYSTERY : PALETTE[color];
   const spec = CAR_TYPES[type];
   const shape = SHAPES[type];
@@ -135,8 +133,10 @@ export function paintCar(ctx, { type, color, mystery, heading, scale, showSeats 
       }
     }
 
-    paintArrow(ctx, L * { s: 0.09, m: 0.09, l: 0.06 }[type], W * { s: 0.25, m: 0.26, l: 0.25 }[type], L * { s: 0.14, m: 0.13, l: 0.13 }[type], paint.dark);
-    if (showSeats) paintSeatLabel(ctx, -L * { s: 0.26, m: 0.25, l: 0.27 }[type], heading, W * { s: 0.48, m: 0.5, l: 0.5 }[type], mystery ? '?' : spec.capacity, paint.dark);
+    const shift = mystery ? L * 0.1 : L * { s: 0, m: 0.02, l: -0.04 }[type];
+    const reach = mystery ? L * 0.13 : L * { s: 0.21, m: 0.2, l: 0.19 }[type];
+    paintArrow(ctx, shift, W * 0.27, reach, paint.dark);
+    if (mystery) paintQuestionMark(ctx, -L * 0.25, heading, W * 0.5, paint.dark);
   });
 }
 
@@ -158,7 +158,7 @@ function paintArrow(ctx, x, half, reach, outline) {
   ctx.stroke();
 }
 
-function paintSeatLabel(ctx, x, heading, size, label, outline) {
+function paintQuestionMark(ctx, x, heading, size, outline) {
   ctx.save();
   ctx.translate(x, 0);
   ctx.rotate(-heading);
@@ -168,67 +168,65 @@ function paintSeatLabel(ctx, x, heading, size, label, outline) {
   ctx.lineJoin = 'round';
   ctx.strokeStyle = outline;
   ctx.lineWidth = size * 0.24;
-  ctx.strokeText(label, 0, size * 0.05);
+  ctx.strokeText('?', 0, size * 0.05);
   ctx.fillStyle = '#fff';
-  ctx.fillText(label, 0, size * 0.05);
+  ctx.fillText('?', 0, size * 0.05);
   ctx.restore();
 }
 
-export const PERSON_SIZE = { width: 26, height: 34 };
+export const PERSON_SIZE = { width: 24, height: 34 };
 
-export function paintPerson(ctx, color, look) {
+export function paintPerson(ctx, color) {
   const paint = PALETTE[color];
-  const skin = SKIN[look % SKIN.length];
-  const hair = HAIR[look % HAIR.length];
+  const shade = gradient(ctx, -6, 0, 6, 0, paint.light, paint.top, paint.side);
   ctx.beginPath();
-  ctx.ellipse(0, 13, 7.5, 2.6, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(40,50,40,.25)';
+  ctx.ellipse(0.5, 13.4, 6.8, 2.4, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(40,50,40,.28)';
   ctx.fill();
-  fillRound(ctx, -4.3, 7, 3.7, 6.2, 1.6, INK);
-  fillRound(ctx, 0.6, 7, 3.7, 6.2, 1.6, INK);
-  for (const side of [-1, 1]) {
-    ctx.save();
-    ctx.translate(side * 5.2, 1.5);
-    ctx.rotate(side * -0.28);
-    fillRound(ctx, -1.6, 0, 3.2, 7.2, 1.6, paint.side);
-    fillCircle(ctx, 0, 7.3, 1.5, skin);
-    ctx.restore();
-  }
-  fillRound(ctx, -5.4, -0.5, 10.8, 10.6, 4, gradient(ctx, 0, 0, 0, 10, paint.light, paint.top, paint.top));
-  roundRect(ctx, -5.4, -0.5, 10.8, 10.6, 4);
-  ctx.strokeStyle = paint.side;
-  ctx.lineWidth = 0.8;
-  ctx.stroke();
 
-  if (look === 1) {
-    fillCircle(ctx, -5.8, -5, 2.6, hair);
-    fillCircle(ctx, 5.8, -5, 2.6, hair);
-  }
-  fillCircle(ctx, 0, -6, 6.5, skin);
-  ctx.beginPath();
-  ctx.arc(0, -7, 6.7, Math.PI * 1.02, Math.PI * 1.98);
-  ctx.closePath();
-  ctx.fillStyle = look === 1 ? hair : gradient(ctx, 0, -14, 0, -7, paint.light, paint.top);
-  ctx.fill();
-  if (look === 1) {
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const limbs = (width, style) => {
     ctx.beginPath();
-    ctx.arc(0, -7.6, 6.9, Math.PI * 1.12, Math.PI * 1.88);
-    ctx.strokeStyle = paint.top;
-    ctx.lineWidth = 2.6;
+    ctx.moveTo(-2.3, 5);
+    ctx.lineTo(-2.7, 11.6);
+    ctx.moveTo(2.3, 5);
+    ctx.lineTo(2.7, 11.6);
+    ctx.moveTo(-3.8, -2);
+    ctx.quadraticCurveTo(-7, 1, -6.6, 5);
+    ctx.moveTo(3.8, -2);
+    ctx.quadraticCurveTo(7, 1, 6.6, 5);
+    ctx.lineWidth = width;
+    ctx.strokeStyle = style;
     ctx.stroke();
-  } else {
-    fillRound(ctx, -7.4, -8.4, 14.8, 2.3, 1.1, paint.side);
-    if (look === 2) fillCircle(ctx, 0, -14, 2.1, '#fff');
-  }
-  for (const side of [-1, 1]) {
-    fillCircle(ctx, side * 2.4, -4.4, 0.95, INK);
-    fillCircle(ctx, side * 4.2, -2.6, 1.1, 'rgba(255,110,110,.38)');
-  }
-  ctx.beginPath();
-  ctx.arc(0, -3.3, 1.7, 0.25, Math.PI - 0.25);
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 0.8;
+  };
+  const torso = () => {
+    ctx.beginPath();
+    ctx.moveTo(-3.2, -4);
+    ctx.quadraticCurveTo(-5.8, -3.4, -5.2, 0);
+    ctx.lineTo(-4.3, 6.4);
+    ctx.quadraticCurveTo(0, 8.4, 4.3, 6.4);
+    ctx.lineTo(5.2, 0);
+    ctx.quadraticCurveTo(5.8, -3.4, 3.2, -4);
+    ctx.closePath();
+  };
+  limbs(4.6, paint.side);
+  torso();
+  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = paint.side;
   ctx.stroke();
+  limbs(3.4, paint.top);
+  torso();
+  ctx.fillStyle = shade;
+  ctx.fill();
+
+  const head = ctx.createRadialGradient(-2, -11, 0.5, 0, -9, 6.2);
+  head.addColorStop(0, '#fff');
+  head.addColorStop(0.28, paint.light);
+  head.addColorStop(0.72, paint.top);
+  head.addColorStop(1, paint.side);
+  fillCircle(ctx, 0, -9, 6, paint.side);
+  fillCircle(ctx, 0, -9, 5.5, head);
 }
 
 export function paintBadge(ctx, kind, pair, r) {

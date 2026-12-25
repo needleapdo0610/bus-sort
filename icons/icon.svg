@@ -20,10 +20,9 @@
   <rect x="118" y="170" width="276" height="118" rx="26" fill="url(#glass)"/>
   <clipPath id="c"><rect x="118" y="170" width="276" height="118" rx="26"/></clipPath>
   <g clip-path="url(#c)">
-    <g><rect x="136" y="252" width="72" height="60" rx="24" fill="#f2474f"/><circle cx="172" cy="232" r="32" fill="#ffd9b8"/><path d="M138 226a34 34 0 0 1 68 0z" fill="#f2474f"/><rect x="134" y="220" width="76" height="11" rx="5" fill="#b8232f"/></g>
-    <g><rect x="220" y="252" width="72" height="60" rx="24" fill="#2dba63"/><circle cx="256" cy="232" r="32" fill="#f3bd92"/><path d="M222 226a34 34 0 0 1 68 0z" fill="#2dba63"/><rect x="218" y="220" width="76" height="11" rx="5" fill="#178044"/></g>
-    <g><rect x="304" y="252" width="72" height="60" rx="24" fill="#9450ec"/><circle cx="340" cy="232" r="32" fill="#ffd9b8"/><path d="M306 226a34 34 0 0 1 68 0z" fill="#9450ec"/><rect x="302" y="220" width="76" height="11" rx="5" fill="#6229ae"/></g>
-    <g fill="#27304a"><circle cx="161" cy="242" r="5"/><circle cx="183" cy="242" r="5"/><circle cx="245" cy="242" r="5"/><circle cx="267" cy="242" r="5"/><circle cx="329" cy="242" r="5"/><circle cx="351" cy="242" r="5"/></g>
+    <g><rect x="136" y="252" width="72" height="60" rx="24" fill="#f2474f"/><circle cx="172" cy="226" r="33" fill="#f2474f"/><circle cx="161" cy="213" r="9" fill="#fff" opacity=".55"/></g>
+    <g><rect x="220" y="252" width="72" height="60" rx="24" fill="#2dba63"/><circle cx="256" cy="226" r="33" fill="#2dba63"/><circle cx="245" cy="213" r="9" fill="#fff" opacity=".55"/></g>
+    <g><rect x="304" y="252" width="72" height="60" rx="24" fill="#9450ec"/><circle cx="340" cy="226" r="33" fill="#9450ec"/><circle cx="329" cy="213" r="9" fill="#fff" opacity=".55"/></g>
     <path d="m150 150 50 0-70 160h-50z" fill="#fff" opacity=".35"/>
   </g>
   <g fill="#fffbe0" stroke="#c98500" stroke-width="7"><circle cx="138" cy="340" r="25"/><circle cx="374" cy="340" r="25"/></g>

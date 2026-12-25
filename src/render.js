@@ -8,7 +8,6 @@ import { CAR_TYPES } from './geometry.js';
 
 const MIN_LOT_SPAN = 52;
 const QUEUE_START = 14;
-const PERSON_LOOKS = 3;
 
 function pointOnPath(path, distance) {
   let left = Math.max(0, distance);
@@ -182,12 +181,12 @@ export class Renderer {
     this.ctx.drawImage(entry.canvas, x - entry.width / 2, y - entry.height / 2, entry.width, entry.height);
   }
 
-  drawCar({ type, color, mystery }, pose, { cached = false, showSeats = false }) {
+  drawCar({ type, color, mystery }, pose, { cached = false } = {}) {
     const { heading, scale } = pose;
-    const render = (ctx) => paintCar(ctx, { type, color, mystery, heading, scale, showSeats });
+    const render = (ctx) => paintCar(ctx, { type, color, mystery, heading, scale });
     if (cached) {
       const size = (CAR_TYPES[type].length + 6) * scale + 14;
-      const key = `${type}|${mystery ? 'x' : color}|${heading.toFixed(3)}|${scale.toFixed(3)}|${showSeats}`;
+      const key = `${type}|${mystery ? 'x' : color}|${heading.toFixed(3)}|${scale.toFixed(3)}`;
       this.drawSprite(this.sprite(key, size, size, render), pose.x, pose.y);
       return;
     }
@@ -197,10 +196,9 @@ export class Renderer {
     this.ctx.restore();
   }
 
-  drawPerson(color, index, x, y, size = 1) {
-    const look = index % PERSON_LOOKS;
+  drawPerson(color, x, y, size = 1) {
     const { width, height } = PERSON_SIZE;
-    const entry = this.sprite(`person|${color}|${look}`, width, height, (ctx) => paintPerson(ctx, color, look));
+    const entry = this.sprite(`person|${color}`, width, height, (ctx) => paintPerson(ctx, color));
     this.ctx.drawImage(entry.canvas, x - (width * size) / 2, y - (height * size) / 2, width * size, height * size);
   }
 
@@ -210,10 +208,10 @@ export class Renderer {
     for (let i = 0; i < count; i++) {
       const spot = pointOnPath(this.queuePath, QUEUE_START + (i + offset) * this.queueStep);
       if (!spot) break;
-      visible.push({ x: spot.x, y: spot.y - 9, index: game.head + i });
+      visible.push({ x: spot.x, y: spot.y - 9, color: game.queue[game.head + i] });
     }
     visible.sort((a, b) => a.y - b.y);
-    for (const p of visible) this.drawPerson(game.queue[p.index], p.index, p.x, p.y);
+    for (const p of visible) this.drawPerson(p.color, p.x, p.y);
     const { x, y, w, h } = this.station;
     const station = this.sprite('station', w + 20, h + 24, (ctx) => paintStation(ctx, { x: -w / 2, y: -h / 2, w, h }));
     this.drawSprite(station, x + w / 2, y + h / 2);
@@ -272,7 +270,7 @@ export class Renderer {
       const nudge = scene.nudges.get(id) ?? 0;
       pose.x += Math.cos(pose.heading) * nudge;
       pose.y += Math.sin(pose.heading) * nudge;
-      this.drawCar(look(id), pose, { cached: true, showSeats: true });
+      this.drawCar(look(id), pose, { cached: true });
       if (game.isLocked(id)) this.drawBadge(car, pose, 'lock');
       else if (car.keyFor !== undefined && game.status[car.keyFor] <= STATUS.LOT) this.drawBadge(car, pose, 'key');
     }
@@ -289,14 +287,14 @@ export class Renderer {
       ctx.restore();
     });
     for (const mover of scene.movers) {
-      this.drawCar(look(mover.id), mover.pose, { showSeats: mover.arriving });
+      this.drawCar(look(mover.id), mover.pose);
       if (!mover.airlift) continue;
       ctx.save();
       ctx.translate(mover.pose.x, mover.pose.y - 14);
       paintHelicopter(ctx, time);
       ctx.restore();
     }
-    for (const w of scene.walkers) this.drawPerson(w.color, w.index, w.x, w.y, w.size);
+    for (const w of scene.walkers) this.drawPerson(w.color, w.x, w.y, w.size);
     for (const c of scene.confetti) {
       ctx.save();
       ctx.translate(c.x, c.y);
