@@ -6,7 +6,8 @@ import { ENTRY_ROW, LANES, RING_ROWS, STATUS } from './engine.js';
 import { lotBounds } from './generator.js';
 import { CAR_TYPES } from './geometry.js';
 
-const MIN_LOT_SPAN = 52;
+const LOT_FILL = 0.87;
+const MAX_LOT_SCALE = 4;
 const SLOT_COLUMNS = 7;
 const SLOT_TILT = 0.3;
 export const ROAD_ROWS = 18;
@@ -109,9 +110,9 @@ export class Renderer {
     this.lotArea = { x: 30, y: lotTop + 22, w: width - 60, h: bottom - lotTop - 46 };
 
     const b = lotBounds(level);
-    const w = Math.max(MIN_LOT_SPAN, b.maxX - b.minX);
-    const h = Math.max(MIN_LOT_SPAN, b.maxY - b.minY);
-    this.scale = Math.min(this.lotArea.w / w, this.lotArea.h / h);
+    const w = b.maxX - b.minX;
+    const h = b.maxY - b.minY;
+    this.scale = Math.min(MAX_LOT_SCALE, LOT_FILL * Math.min(this.lotArea.w / w, this.lotArea.h / h));
     this.originX = this.lotArea.x + this.lotArea.w / 2 - ((b.minX + b.maxX) / 2) * this.scale;
     this.originY = this.lotArea.y + this.lotArea.h / 2 - ((b.minY + b.maxY) / 2) * this.scale;
     this.carScale = Math.min(this.scale, (slotHeight + 2) / CAR_TYPES.l.length);
