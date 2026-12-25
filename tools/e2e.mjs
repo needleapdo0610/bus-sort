@@ -284,6 +284,7 @@ async function themes() {
     const [r] = document.getElementById('stage').getContext('2d').getImageData(width / 2, height - 4, 1, 1).data;
     return { theme: document.documentElement.dataset.theme, lot: r, page: getComputedStyle(document.body).backgroundColor };
   })()`);
+  await sleep(400);
   const light = await seen();
   check(light.theme === 'light' && light.lot > 180, `light theme: ${JSON.stringify(light)}`);
   await page.clickOn('#theme');
