@@ -44,34 +44,102 @@ function screenGradient(ctx, heading, reach, ...colors) {
   return gradient(ctx, x, y, -x, -y, ...colors);
 }
 
-const HATCHES = { s: [], m: [-0.32], l: [-0.39, -0.2] };
+const HATCHES = { s: [], m: [-0.3], l: [-0.37, -0.17] };
+const ARROWS = { s: { at: 0, reach: 0.25 }, m: { at: 0.09, reach: 0.21 }, l: { at: 0.15, reach: 0.18 } };
+const WINDOWS = { s: 2, m: 3, l: 5 };
+const GLASS = '#262b4d';
 
-function traceBody(ctx, L, W) {
-  const half = W * 0.45;
-  const ear = L / 2 - W * 0.42;
-  const r = W * 0.2;
+function traceBody(ctx, L, W, mirrors) {
+  const half = W * 0.46;
+  const back = -L / 2;
+  const front = L / 2;
+  const r = W * 0.14;
+  const nose = W * 0.2;
+  const mirror = front - W * 0.4;
   ctx.beginPath();
-  ctx.moveTo(-L / 2 + r, -half);
-  ctx.lineTo(ear - W * 0.24, -half);
-  ctx.quadraticCurveTo(ear - W * 0.16, -W * 0.53, ear, -W * 0.53);
-  ctx.quadraticCurveTo(ear + W * 0.12, -W * 0.52, ear + W * 0.16, -half);
-  ctx.quadraticCurveTo(L / 2, -W * 0.44, L / 2, -W * 0.2);
-  ctx.lineTo(L / 2, W * 0.2);
-  ctx.quadraticCurveTo(L / 2, W * 0.44, ear + W * 0.16, half);
-  ctx.quadraticCurveTo(ear + W * 0.12, W * 0.52, ear, W * 0.53);
-  ctx.quadraticCurveTo(ear - W * 0.16, W * 0.53, ear - W * 0.24, half);
-  ctx.lineTo(-L / 2 + r, half);
-  ctx.quadraticCurveTo(-L / 2, half, -L / 2, half - r);
-  ctx.lineTo(-L / 2, -half + r);
-  ctx.quadraticCurveTo(-L / 2, -half, -L / 2 + r, -half);
+  ctx.moveTo(back + r, -half);
+  for (const side of [-1, 1]) {
+    const y = side * half;
+    const bulge = mirrors ? side * W * 0.085 : 0;
+    const along = -side;
+    const near = mirror - along * W * 0.19;
+    const far = mirror + along * W * 0.19;
+    if (side > 0) {
+      ctx.lineTo(front, half - nose);
+      ctx.quadraticCurveTo(front, half, front - nose, half);
+    }
+    ctx.lineTo(near, y);
+    ctx.bezierCurveTo(near + along * W * 0.05, y + bulge, near + along * W * 0.08, y + bulge, mirror, y + bulge);
+    ctx.bezierCurveTo(far - along * W * 0.08, y + bulge, far - along * W * 0.05, y + bulge, far, y);
+    if (side < 0) {
+      ctx.lineTo(front - nose, -half);
+      ctx.quadraticCurveTo(front, -half, front, -half + nose);
+    }
+  }
+  ctx.lineTo(back + r, half);
+  ctx.quadraticCurveTo(back, half, back, half - r);
+  ctx.lineTo(back, -half + r);
+  ctx.quadraticCurveTo(back, -half, back + r, -half);
   ctx.closePath();
+}
+
+function paintLongSide(ctx, L, W, depth, type, paint) {
+  const wheel = Math.min(W * 0.17, depth * 0.42);
+  for (const place of [0.2, 0.78]) {
+    ctx.beginPath();
+    ctx.arc(L * place, depth * 0.96, wheel, Math.PI, 0);
+    ctx.fillStyle = GLASS;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(L * place, depth * 0.96, wheel * 0.45, Math.PI, 0);
+    ctx.fillStyle = '#c9cde0';
+    ctx.fill();
+  }
+  const count = WINDOWS[type];
+  const from = L * 0.09;
+  const pitch = (L * 0.8) / count;
+  for (let i = 0; i < count; i++) {
+    fillRound(ctx, from + i * pitch, depth * 0.16, pitch * 0.84, depth * 0.34, depth * 0.1, GLASS);
+    fillRound(ctx, from + i * pitch + pitch * 0.1, depth * 0.2, pitch * 0.3, depth * 0.1, depth * 0.05, 'rgba(255,255,255,.45)');
+  }
+  ctx.fillStyle = paint.light;
+  ctx.globalAlpha = 0.4;
+  ctx.fillRect(W * 0.1, depth * 0.03, L - W * 0.3, Math.max(0.8, depth * 0.07));
+  ctx.globalAlpha = 1;
+}
+
+function paintEnd(ctx, W, depth, isFront, paint) {
+  fillRound(ctx, W * 0.03, depth * 0.66, W * 0.86, depth * 0.2, depth * 0.1, paint.top);
+  if (isFront) {
+    fillRound(ctx, W * 0.12, depth * 0.1, W * 0.68, depth * 0.44, depth * 0.14, GLASS);
+    fillRound(ctx, W * 0.18, depth * 0.16, W * 0.24, depth * 0.12, depth * 0.06, 'rgba(255,255,255,.5)');
+  } else {
+    for (const x of [0.16, 0.49]) fillRound(ctx, W * x, depth * 0.18, W * 0.27, depth * 0.28, depth * 0.1, GLASS);
+  }
+  for (const x of [0.13, 0.79]) fillCircle(ctx, W * x, depth * 0.76, Math.max(1, depth * 0.11), isFront ? '#fff6c2' : '#ff5a5a');
+}
+
+function paintSides(ctx, { L, W, depth, heading, type, paint }) {
+  const cos = Math.cos(heading);
+  const sin = Math.sin(heading);
+  const half = W * 0.46;
+  const face = (x, y, ux, uy, draw) => {
+    ctx.save();
+    ctx.transform(ux * cos - uy * sin, ux * sin + uy * cos, 0, 1, x * cos - y * sin, x * sin + y * cos);
+    draw();
+    ctx.restore();
+  };
+  if (cos > 0.2) face(-L / 2, half, 1, 0, () => paintLongSide(ctx, L, W, depth, type, paint));
+  if (cos < -0.2) face(-L / 2, -half, 1, 0, () => paintLongSide(ctx, L, W, depth, type, paint));
+  if (sin > 0.2) face(L / 2, half, 0, -1, () => paintEnd(ctx, W, depth, true, paint));
+  if (sin < -0.2) face(-L / 2, -half, 0, 1, () => paintEnd(ctx, W, depth, false, paint));
 }
 
 export function paintCar(ctx, { type, color, mystery, heading, scale, arrow }) {
   const paint = mystery ? MYSTERY : PALETTE[color];
   const L = CAR_TYPES[type].length * scale;
   const W = CAR_TYPES[type].width * scale;
-  const depth = Math.max(4, scale * 2);
+  const depth = Math.max(6, scale * 2.6);
   const at = (dx, dy, draw) => {
     ctx.save();
     ctx.translate(dx, dy);
@@ -79,52 +147,49 @@ export function paintCar(ctx, { type, color, mystery, heading, scale, arrow }) {
     draw();
     ctx.restore();
   };
-  const body = (fill) => {
-    traceBody(ctx, L, W);
+  const body = (fill, mirrors = true) => {
+    traceBody(ctx, L, W, mirrors);
     ctx.fillStyle = fill;
     ctx.fill();
   };
 
-  at(-scale * 0.7, depth * 0.5 + 1.5, () => body('rgba(70,75,130,.28)'));
-  for (let step = depth * 0.5; step > -depth * 0.5; step -= 0.7) {
-    const height = 0.5 - step / depth;
-    at(0, step, () => body(height < 0.14 ? paint.dark : paint.side));
+  for (const reach of [0.09, 0.15, 0.21]) at(-W * reach, depth * 0.5 + W * reach * 0.35, () => body('rgba(72,82,150,.15)'));
+  for (let step = depth * 0.5; step > -depth * 0.5; step -= 0.6) {
+    at(0, step, () => body(step > depth * 0.36 ? paint.dark : paint.side, step < -depth * 0.15));
   }
+  ctx.save();
+  ctx.translate(0, -depth * 0.5);
+  paintSides(ctx, { L, W, depth, heading, type, paint });
+  ctx.restore();
+
   at(0, -depth * 0.5, () => {
-    body(screenGradient(ctx, heading, W * 0.75, paint.light, paint.top, paint.top));
+    body(paint.top);
     ctx.save();
     ctx.clip();
-    ctx.strokeStyle = screenGradient(ctx, heading, W * 0.6, 'rgba(255,255,255,.75)', 'rgba(255,255,255,.1)', 'rgba(0,0,0,.14)');
-    ctx.lineWidth = Math.max(1.6, scale * 0.55);
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = screenGradient(ctx, heading, W * 0.5, paint.side, paint.top, paint.light);
+    ctx.lineWidth = Math.max(1.8, W * 0.09);
     ctx.stroke();
     ctx.restore();
 
-    const seam = L / 2 - W * 0.5;
-    ctx.beginPath();
-    ctx.moveTo(seam, -W * 0.36);
-    ctx.quadraticCurveTo(seam + W * 0.16, 0, seam, W * 0.36);
-    ctx.lineTo(L / 2 - W * 0.17, W * 0.29);
-    ctx.quadraticCurveTo(L / 2 - W * 0.05, 0, L / 2 - W * 0.17, -W * 0.29);
-    ctx.closePath();
-    ctx.fillStyle = paint.side;
-    ctx.globalAlpha = 0.32;
-    ctx.fill();
-    ctx.globalAlpha = 1;
-
     for (const place of mystery ? [] : HATCHES[type]) {
       const size = W * 0.4;
-      fillRound(ctx, place * L - size / 2, -size / 2, size, size, size * 0.2, paint.side);
-      fillRound(ctx, place * L - size / 2 + 1, -size / 2 + 1, size - 2, size - 2, size * 0.16, paint.top);
+      roundRect(ctx, place * L - size / 2, -size / 2, size, size, size * 0.18);
+      ctx.globalAlpha = 0.55;
+      ctx.strokeStyle = paint.side;
+      ctx.lineWidth = Math.max(1, W * 0.035);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
     }
-    const reach = L * { s: 0.23, m: 0.19, l: 0.16 }[type];
-    if (arrow) paintArrow(ctx, mystery ? L * 0.08 : L * { s: -0.09, m: 0.02, l: 0.08 }[type], W * 0.2, reach, paint.dark);
+    const { at: middle, reach } = ARROWS[type];
+    if (arrow) paintArrow(ctx, (mystery ? 0.12 : middle) * L, W * 0.2, reach * L, paint.dark);
     if (mystery) paintQuestionMark(ctx, -L * 0.29, heading, W * 0.55, paint.dark);
   });
 }
 
 function paintArrow(ctx, x, half, reach, outline) {
-  const neck = x + reach - half * 1.45;
-  const shaft = half * 0.36;
+  const neck = x + reach - half * 1.35;
+  const shaft = half * 0.42;
   ctx.beginPath();
   ctx.moveTo(x - reach, -shaft);
   ctx.lineTo(neck, -shaft);
@@ -136,9 +201,11 @@ function paintArrow(ctx, x, half, reach, outline) {
   ctx.closePath();
   ctx.lineJoin = 'round';
   ctx.strokeStyle = outline;
-  ctx.lineWidth = Math.max(2, half * 0.5);
+  ctx.lineWidth = Math.max(2.4, half * 0.72);
   ctx.stroke();
-  ctx.fillStyle = '#fff';
+  ctx.strokeStyle = ctx.fillStyle = '#fff';
+  ctx.lineWidth = half * 0.26;
+  ctx.stroke();
   ctx.fill();
 }
 

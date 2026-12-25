@@ -191,6 +191,36 @@ async function nextLevel() {
   check(!page.errors.length, page.errors.join('\n'));
 }
 
+async function speedButton() {
+  const page = await openPage('./', undefined, seed(24));
+  await page.evaluate(HELPERS);
+  const label = () => page.evaluate(`document.getElementById('speed').textContent`);
+  const driveTime = async () => {
+    const [id, x, y] = (await page.evaluate('look()')).movable[0];
+    await page.click(x, y);
+    return page.evaluate(`(async () => { const start = performance.now(); while (look().status[${id}] < 3) await new Promise((r) => setTimeout(r, 5)); return performance.now() - start; })()`);
+  };
+  const restart = async () => {
+    await page.evaluate(`document.getElementById('restart').click()`);
+    await page.clickOn('#dialog-actions button:nth-child(1)');
+    await sleep(300);
+  };
+  check((await label()) === 'x1', 'speed should start at x1');
+  const normal = await driveTime();
+  for (const expected of ['x2', 'x3']) {
+    await page.clickOn('#speed');
+    check((await label()) === expected, `speed did not become ${expected}`);
+  }
+  await restart();
+  const fast = await driveTime();
+  check(fast < normal * 0.6, `x3 took ${fast} ms, x1 took ${normal} ms`);
+  await page.go('./');
+  check((await label()) === 'x3', 'speed was not saved');
+  await page.clickOn('#speed');
+  check((await label()) === 'x1', 'speed did not wrap to x1');
+  check(!page.errors.length, page.errors.join('\n'));
+}
+
 async function tapsWhileDriving() {
   const page = await openPage('./', undefined, seed(24));
   await page.evaluate(HELPERS);
@@ -272,6 +302,7 @@ const scenarios = {
   'boosters, stuck, resume, restart': stuckAndBoosters,
   'win advances and saves': nextLevel,
   'rapid taps': tapsWhileDriving,
+  'speed button': speedButton,
 };
 let failed = false;
 await Promise.all(Object.entries(scenarios).map(async ([name, run]) => {

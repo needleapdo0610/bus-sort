@@ -12,6 +12,7 @@ const BOARD_FORMAT = 4;
 const ROW_TIME = 140;
 const HURRY_ROW_TIME = 65;
 const QUIET_ROWS = 2;
+const TOP_SPEED = 3;
 const DRIVE_SPEED = 1.05;
 const RUN_SPEED = 0.34;
 const REVERSE_TIME = 260;
@@ -32,7 +33,7 @@ let lastFrame = 0;
 let running = false;
 
 function readSave() {
-  const fresh = { number: 1, sound: true };
+  const fresh = { number: 1, sound: true, speed: 1 };
   try {
     return { ...fresh, ...JSON.parse(localStorage.getItem(SAVE_KEY)) };
   } catch {
@@ -158,6 +159,13 @@ function toast(text) {
   $('toast').classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2000);
+}
+
+function showSpeed() {
+  const button = $('speed');
+  button.textContent = `x${store.speed}`;
+  button.dataset.speed = store.speed;
+  button.setAttribute('aria-label', `速度 ${store.speed} 倍`);
 }
 
 function openDialog({ title, body, actions, mood = '' }) {
@@ -511,7 +519,7 @@ function frame(now) {
   }
   const dt = Math.min(50, now - lastFrame);
   lastFrame = now;
-  update(Math.max(0, dt));
+  for (let i = 0; i < store.speed; i++) update(Math.max(0, dt));
   renderer.drawScene(scene);
   if (isBusy()) requestAnimationFrame(frame);
   else {
@@ -538,6 +546,12 @@ $('menu').addEventListener('click', () => {
   unlockAudio();
   if (!scene.finished) openMenu();
 });
+$('speed').addEventListener('click', () => {
+  unlockAudio();
+  store.speed = (store.speed % TOP_SPEED) + 1;
+  showSpeed();
+  writeStore();
+});
 $('restart').addEventListener('click', () => {
   unlockAudio();
   if (scene.finished) return;
@@ -549,6 +563,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 setSoundEnabled(store.sound);
+if (![1, 2, TOP_SPEED].includes(store.speed)) store.speed = 1;
+showSpeed();
 if (previewLevel) startLevel(previewLevel);
 else if (!resumeSavedBoard()) startLevel(store.number);
 
