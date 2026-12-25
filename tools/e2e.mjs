@@ -201,7 +201,41 @@ async function tapsWhileDriving() {
   check(!page.errors.length, page.errors.join('\n'));
 }
 
+async function survivesRotation() {
+  const page = await openPage('./?level=1', [667, 375]);
+  const rotated = (width, height) => page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
+  check(await page.evaluate(`getComputedStyle(document.getElementById('rotate')).display === 'grid'`), 'no rotate notice');
+  await rotated(375, 667);
+  await sleep(500);
+  const result = await page.evaluate(`import('./tools/autoplay.js').then((m) => m.autoplay(1))`);
+  check(result.won, JSON.stringify(result));
+  check(!page.errors.length, page.errors.join('\n'));
+}
+
+async function survivesBadStorage() {
+  const page = await openPage('./', undefined, `localStorage.setItem('bus-sort-save-v1', JSON.stringify({ number: 7, level: { cars: [] }, state: {} }))`);
+  check((await page.evaluate(`document.getElementById('level').textContent`)) === '第 7 關', 'did not recover from a damaged save');
+  const full = await openPage('./');
+  await full.evaluate(`Storage.prototype.setItem = () => { throw new Error('quota'); }`);
+  const result = await full.evaluate(`import('./tools/autoplay.js').then((m) => m.autoplay(1))`);
+  check(result.won, `storage failure: ${JSON.stringify(result)}`);
+  check(!full.errors.length, full.errors.join('\n'));
+}
+
+async function restartClearsHelicopter() {
+  const page = await openPage('./?level=24');
+  await page.clickOn('#airlift');
+  const lit = () => page.evaluate(`document.getElementById('airlift').classList.contains('active')`);
+  check(await lit(), 'helicopter mode did not start');
+  await page.clickOn('#menu');
+  await page.clickOn('#dialog-actions button:nth-child(2)');
+  check(!(await lit()), 'helicopter button still lit after restart');
+}
+
 const scenarios = {
+  'restart clears helicopter': restartClearsHelicopter,
+  'rotation': survivesRotation,
+  'damaged save and full storage': survivesBadStorage,
   'level 10 mystery': () => solves(10),
   'level 18 garage': () => solves(18),
   'level 31 lock': () => solves(31),

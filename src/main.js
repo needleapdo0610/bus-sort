@@ -32,11 +32,15 @@ function readSave() {
 }
 
 function save() {
-  if (previewLevel) return;
   if (game) {
     store.level = game.level;
     store.state = game.snapshot();
   }
+  writeStore();
+}
+
+function writeStore() {
+  if (previewLevel) return;
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(store));
   } catch {
@@ -68,6 +72,17 @@ function startLevel(number, { restart = false } = {}) {
   save();
 }
 
+function resumeSavedBoard() {
+  if (!store.level || !store.state) return false;
+  try {
+    begin(new Game(store.level, store.state));
+  } catch {
+    return false;
+  }
+  worker?.postMessage(store.number + 1);
+  return true;
+}
+
 function begin(nextGame) {
   game = nextGame;
   game.settleTransit();
@@ -75,6 +90,7 @@ function begin(nextGame) {
     game, time: 0, queueOffset: 0, nudges: new Map(), bumps: [], movers: [], walkers: [], confetti: [],
     picking: false, hintCar: -1, finished: false, stuckShown: false,
   };
+  setPicking(false);
   closeDialog();
   layout();
   updateHud();
@@ -101,8 +117,10 @@ function showTip(text) {
   if (game) layout();
 }
 
+const sideways = matchMedia('(orientation: landscape) and (max-height: 520px)');
+
 function layout() {
-  if (!game) return;
+  if (!game || sideways.matches) return;
   const tip = $('tip');
   const top = (tip.hidden ? $('hud') : tip).getBoundingClientRect().bottom + 4;
   renderer.layout(
@@ -339,7 +357,7 @@ function finishLevel() {
   const { number, tier } = game.level;
   store.number = number + 1;
   store.level = store.state = undefined;
-  if (!previewLevel) localStorage.setItem(SAVE_KEY, JSON.stringify(store));
+  writeStore();
   openDialog({
     title: '過關！',
     body: `第 ${number} 關（${TIERS[tier]}）完成，所有乘客都上車了`,
@@ -388,13 +406,17 @@ function isBusy() {
 }
 
 function wake() {
-  if (running || !scene) return;
+  if (running || !scene || !renderer.background || sideways.matches) return;
   running = true;
   lastFrame = performance.now();
   requestAnimationFrame(frame);
 }
 
 function frame(now) {
+  if (sideways.matches) {
+    running = false;
+    return;
+  }
   const dt = Math.min(50, now - lastFrame);
   lastFrame = now;
   update(Math.max(0, dt));
@@ -430,9 +452,6 @@ document.addEventListener('visibilitychange', () => {
 
 setSoundEnabled(store.sound);
 if (previewLevel) startLevel(previewLevel);
-else if (store.level && store.state) {
-  begin(new Game(store.level, store.state));
-  worker?.postMessage(store.number + 1);
-} else startLevel(store.number);
+else if (!resumeSavedBoard()) startLevel(store.number);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});

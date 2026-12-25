@@ -52,3 +52,5 @@ button { font: inherit; color: inherit; border: 0; touch-action: manipulation; }
 #dialog-actions { display: grid; gap: 9px; }
 #dialog-actions button { min-height: 48px; border-radius: 14px; background: #e8ecf2; font-weight: 700; }
 #dialog-actions .primary { background: #1f9d55; color: #fff; }
+#rotate { display: none; position: absolute; inset: 0; place-items: center; background: #1c2536; color: #fff; font-size: 20px; font-weight: 700; }
+@media (orientation: landscape) and (max-height: 520px) { #rotate { display: grid; } }
