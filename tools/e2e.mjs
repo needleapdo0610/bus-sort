@@ -333,6 +333,12 @@ async function repeatedTaps() {
   for (let i = 0; i < 2; i++) await tap('#speed');
   await sleep(500);
   check((await page.evaluate(`document.getElementById('speed').textContent`)) === 'x3', 'a quick second tap was lost or doubled');
+  await page.go('./', { enter: false });
+  await page.evaluate(`document.getElementById('choose').click()`);
+  await tap('#page-next');
+  await tap('#jump-number');
+  await sleep(300);
+  check((await page.evaluate(`document.activeElement.id`)) === 'jump-number', 'a quick tap on the level number field was lost');
   check(!page.errors.length, page.errors.join('\n'));
 }
 

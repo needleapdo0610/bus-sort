@@ -12,7 +12,7 @@ export function preventZoom() {
   document.addEventListener('touchend', (event) => {
     const quick = event.timeStamp - lastTap < DOUBLE_TAP_TIME;
     lastTap = event.timeStamp;
-    if (!quick || isZoomed() || !event.cancelable) return;
+    if (!quick || isZoomed() || !event.cancelable || event.target.closest?.('input, label')) return;
     event.preventDefault();
     const button = event.target.closest?.('button');
     const { clientX, clientY } = event.changedTouches[0];
