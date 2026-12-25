@@ -61,7 +61,7 @@ export function celebrate(canvas) {
       const beat = elapsed / 230 + i * 1.1;
       const size = i === 1 ? 6 : 4.6;
       ctx.save();
-      ctx.translate(width / 2 + (i - 1) * 84, height * 0.42 - Math.abs(Math.sin(beat)) * 26 + (i === 1 ? 0 : 14));
+      ctx.translate(width / 2 + (i - 1) * 84, height * 0.27 - Math.abs(Math.sin(beat)) * 26 + (i === 1 ? 0 : 14));
       ctx.rotate(Math.sin(beat) * 0.1);
       ctx.scale(size, size);
       paintPerson(ctx, color, Math.floor(elapsed / 110 + i) % 4);

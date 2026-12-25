@@ -264,6 +264,10 @@ export function paintPuff(ctx, r) {
 }
 
 export function paintGoSign(ctx) {
+  paintShoutText(ctx, 'GO!');
+}
+
+export function paintShoutText(ctx, text) {
   ctx.rotate(-0.08);
   ctx.font = '900 21px ui-rounded, system-ui';
   ctx.textAlign = 'center';
@@ -271,12 +275,12 @@ export function paintGoSign(ctx) {
   ctx.lineJoin = 'round';
   ctx.strokeStyle = '#6b2408';
   ctx.lineWidth = 7;
-  ctx.strokeText('GO!', 0, 1.5);
+  ctx.strokeText(text, 0, 1.5);
   ctx.strokeStyle = '#fff3cf';
   ctx.lineWidth = 2.5;
-  ctx.strokeText('GO!', 0, 0);
+  ctx.strokeText(text, 0, 0);
   ctx.fillStyle = gradient(ctx, 0, -9, 0, 9, '#ffc93d', '#f4701f');
-  ctx.fillText('GO!', 0, 0);
+  ctx.fillText(text, 0, 0);
 }
 
 export function paintBadge(ctx, kind, pair, r) {

@@ -25,7 +25,7 @@
   <div id="title"><b id="level"></b><span id="tier"></span></div>
   <button id="menu" aria-label="選單"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke="#fff" stroke-width="5" stroke-linecap="round"/></svg></button>
 </header>
-<p id="count"><b id="left"></b>人</p>
+<p id="count"><b id="left"></b>人<span><i id="progress"></i></span></p>
 <p id="tip" hidden></p>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="green" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#b8ff86"/><stop offset="1" stop-color="#4fcf2b"/></linearGradient><linearGradient id="green-d" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#4fcf2b"/><stop offset="1" stop-color="#25860f"/></linearGradient><linearGradient id="red" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ff9a90"/><stop offset="1" stop-color="#f0404a"/></linearGradient><linearGradient id="red-d" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ee3f49"/><stop offset="1" stop-color="#a81b2c"/></linearGradient><linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#fff0a0"/><stop offset="1" stop-color="#ffb21c"/></linearGradient><linearGradient id="gold-d" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffb21c"/><stop offset="1" stop-color="#c26a00"/></linearGradient><linearGradient id="orange" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffc08a"/><stop offset="1" stop-color="#f8812b"/></linearGradient><linearGradient id="purple" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#dc9bff"/><stop offset="1" stop-color="#a63af2"/></linearGradient><linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#eafaff"/><stop offset="1" stop-color="#6cc4f2"/></linearGradient><linearGradient id="road" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#8086a6"/><stop offset="1" stop-color="#4d5376"/></linearGradient></defs></svg>
 <nav id="tools">
@@ -36,11 +36,16 @@
 </nav>
 <div id="toast" role="status"></div>
 <div id="overlay" hidden>
+  <div id="rays" aria-hidden="true"></div>
   <canvas id="fireworks" aria-hidden="true"></canvas>
   <section role="dialog" aria-modal="true" aria-labelledby="dialog-title">
     <img src="icons/icon-192.png" alt="" width="84" height="84">
+    <div id="stars" role="img"><svg viewBox="0 0 60 58"><path d="m30 4 8 16.500 18 2.600-13 12.700 3 18L30 45.300 13.900 53.800l3.100-18L4 23.100l18-2.600z" stroke-width="6" stroke-linejoin="round"/></svg><svg viewBox="0 0 60 58"><path d="m30 4 8 16.500 18 2.600-13 12.700 3 18L30 45.300 13.900 53.800l3.100-18L4 23.100l18-2.600z" stroke-width="6" stroke-linejoin="round"/></svg><svg viewBox="0 0 60 58"><path d="m30 4 8 16.500 18 2.600-13 12.700 3 18L30 45.300 13.900 53.800l3.100-18L4 23.100l18-2.600z" stroke-width="6" stroke-linejoin="round"/></svg></div>
     <h2 id="dialog-title"></h2>
     <p id="dialog-body"></p>
+    <div id="facts"></div>
+    <div id="journey" aria-hidden="true"></div>
+    <p id="journey-text"></p>
     <div id="dialog-actions"></div>
   </section>
 </div>

@@ -1,5 +1,5 @@
 import {
-  PALETTE, PERSON_SIZE, paintBadge, paintCar, paintField, paintGarage, paintGoSign, paintHelicopter, paintPerson, paintPuff,
+  PALETTE, PERSON_SIZE, paintBadge, paintCar, paintField, paintGarage, paintGoSign, paintShoutText, paintHelicopter, paintPerson, paintPuff,
   paintSeatCounter, paintSlot, roundRect,
 } from './art.js';
 import { ENTRY_ROW, LANES, RING_ROWS, STATUS } from './engine.js';
@@ -340,6 +340,29 @@ export class Renderer {
     this.ctx.restore();
   }
 
+  drawShout({ x, y, text, size, color, age, life }) {
+    const { ctx } = this;
+    const t = age / life;
+    const fade = Math.min(1, (1 - t) * 3);
+    const bounce = age < 140 ? (age / 140) * 1.25 : Math.max(1, 1.25 - (age - 140) / 480);
+    ctx.save();
+    ctx.translate(x, y);
+    const wave = Math.min(1, age / 420);
+    if (wave < 1) {
+      ctx.globalAlpha = 1 - wave;
+      ctx.strokeStyle = PALETTE[color].light;
+      ctx.lineWidth = 9 * (1 - wave) + 1;
+      ctx.beginPath();
+      ctx.arc(0, 0, 12 + 52 * wave * size, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = fade;
+    ctx.translate(Math.max(56 * size - x, Math.min(this.width - 56 * size - x, 0)), -34 - 26 * t);
+    ctx.scale(bounce * size, bounce * size);
+    paintShoutText(ctx, text);
+    ctx.restore();
+  }
+
   drawBadge(car, pose, kind) {
     const { ctx } = this;
     const r = Math.max(8, this.scale * 2.3);
@@ -441,11 +464,12 @@ export class Renderer {
       ctx.save();
       ctx.translate(c.x, c.y);
       ctx.rotate(c.spin);
-      ctx.scale(0.5, 0.5 * Math.cos(c.spin * 1.7));
+      ctx.scale(c.size, c.size * Math.cos(c.spin * 1.7));
       ctx.fillStyle = PALETTE[c.color].top;
       ctx.fillRect(-4, -2.5, 8, 5);
       ctx.restore();
     }
+    for (const shout of scene.shouts) this.drawShout(shout);
   }
 
   carAt(game, x, y) {

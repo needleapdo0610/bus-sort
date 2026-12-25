@@ -171,18 +171,23 @@ async function stuckAndBoosters() {
   await page.evaluate(HELPERS);
   const resumed = await look();
   check(resumed.left === after.left && resumed.slots.length === 5, 'progress lost after reopening');
+  const boosters = () => page.evaluate(`JSON.parse(localStorage.getItem('bus-sort-save-v1')).boosters`);
+  check((await boosters()) === 4, 'booster count lost after reopening');
 
   await page.clickOn('#menu');
   await page.clickOn('#dialog-actions button:nth-child(2)');
   await sleep(300);
   const restarted = await look();
   check(restarted.left === start.left && JSON.stringify(restarted.colors) === JSON.stringify(start.colors), 'restart is not the original level');
+  check((await boosters()) === 0, 'restart kept the booster count');
   check(!page.errors.length, page.errors.join('\n'));
 }
 
 async function nextLevel() {
   const page = await openPage('./');
   await page.evaluate(`import('./tools/autoplay.js').then((m) => m.autoplay(1))`);
+  check((await page.evaluate(`document.querySelectorAll('#stars .earned').length`)) === 3, 'a win without boosters should earn 3 stars');
+  await page.shot('win');
   await page.clickOn('#dialog-actions button');
   await sleep(300);
   check((await page.evaluate(`document.getElementById('level').textContent`)) === '第 2 關', 'did not advance');

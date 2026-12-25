@@ -13,6 +13,10 @@ const ROW_TIME = 140;
 const HURRY_ROW_TIME = 65;
 const QUIET_ROWS = 2;
 const TOP_SPEED = 3;
+const COMBO_TIME = 3000;
+const FINALE_TIME = 750;
+const STAR_DELAYS = [0.35, 0.6, 0.85];
+const JOURNEY = 10;
 const DRIVE_SPEED = 1.05;
 const RUN_SPEED = 0.34;
 const REVERSE_TIME = 260;
@@ -33,7 +37,7 @@ let lastFrame = 0;
 let running = false;
 
 function readSave() {
-  const fresh = { number: 1, sound: true, speed: 1 };
+  const fresh = { number: 1, sound: true, speed: 1, boosters: 0, bestCombo: 0 };
   try {
     return { ...fresh, ...JSON.parse(localStorage.getItem(SAVE_KEY)) };
   } catch {
@@ -79,6 +83,7 @@ function loadLevel(number) {
 function startLevel(number, { restart = false } = {}) {
   const level = restart ? game.level : loadLevel(number);
   store.number = number;
+  store.boosters = store.bestCombo = 0;
   begin(new Game(level));
   save();
 }
@@ -100,13 +105,14 @@ function begin(nextGame) {
   const fresh = game.head === 0;
   scene = {
     game, time: 0, ringPhase: 0, entering: new Set(), roadOffset: fresh ? ROAD_ROWS : 0, runningIn: fresh, leadCell: NOT_ENTERED, quietRows: 0,
-    settled: false, nudges: new Map(), bumps: [], movers: [], leaving: [], walkers: [], boarding: new Map(), puffs: [], confetti: [],
+    settled: false, nudges: new Map(), bumps: [], movers: [], leaving: [], walkers: [], boarding: new Map(), puffs: [], confetti: [], shouts: [], combo: 0, lastFull: -Infinity,
     picking: false, hintCar: -1, finished: false, stuckShown: false,
   };
   setPicking(false);
   closeDialog();
   layout();
   updateHud();
+  replay($('title'), 'arrive');
   introduce();
   wake();
 }
@@ -149,8 +155,20 @@ function updateHud() {
   const tier = $('tier');
   tier.textContent = TIERS[game.level.tier];
   tier.dataset.tier = game.level.tier;
-  $('left').textContent = game.waiting();
+  showWaiting();
   $('add-slot').disabled = game.slots.length >= MAX_SLOTS;
+}
+
+function showWaiting() {
+  const left = game.waiting();
+  $('left').textContent = left;
+  $('progress').style.transform = `scaleX(${1 - left / game.queue.length})`;
+}
+
+function replay(element, name) {
+  element.classList.remove(name);
+  void element.offsetWidth;
+  element.classList.add(name);
 }
 
 let toastTimer = 0;
@@ -196,6 +214,7 @@ function tapCar(id) {
   const from = renderer.lotPose(game.level.cars[id]);
   const result = game.dispatch(id, { airlift });
   if (!result.ok) return refuse(id, result.reason);
+  if (airlift) store.boosters += 1;
   setPicking(false);
   scene.hintCar = -1;
   scene.stuckShown = false;
@@ -261,6 +280,7 @@ function finishTool() {
   scene.stuckShown = false;
   scene.settled = false;
   scene.hintCar = -1;
+  store.boosters += 1;
   sounds.tool();
   updateHud();
   save();
@@ -314,20 +334,32 @@ function advanceMover(mover, dt) {
   return progress >= 1;
 }
 
-function celebrateFullCar({ pose }) {
+function burstConfetti(x, y, count, { reach = 1, rise = 0.05, size = 0.5 } = {}) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = (0.03 + Math.random() * 0.13) * reach;
+    scene.confetti.push({
+      x, y, size, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - rise, spin: Math.random() * 6,
+      turn: (Math.random() - 0.5) * 0.02, color: i % 8, life: 700 + Math.random() * 400 * reach,
+    });
+  }
+}
+
+function celebrateFullCar({ id, pose }) {
   const front = (CAR_TYPES.l.length * pose.scale) / 2;
   const x = pose.x + Math.cos(pose.heading) * front * 0.7;
   const y = pose.y + Math.sin(pose.heading) * front * 0.7;
   for (let i = 0; i < 9; i++) puff(x, y, { spread: 11, size: 11, life: 560, rise: 0.035, above: true });
-  for (let i = 0; i < 30; i++) {
-    const angle = Math.random() * Math.PI * 2;
-    const speed = 0.03 + Math.random() * 0.13;
-    scene.confetti.push({
-      x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 0.05, spin: Math.random() * 6,
-      turn: (Math.random() - 0.5) * 0.02, color: i % 8, life: 700 + Math.random() * 400,
-    });
-  }
-  sounds.full();
+  scene.combo = scene.time - scene.lastFull < COMBO_TIME ? scene.combo + 1 : 1;
+  scene.lastFull = scene.time;
+  store.bestCombo = Math.max(store.bestCombo, scene.combo);
+  const heat = Math.min(scene.combo - 1, 4);
+  burstConfetti(x, y, 30 + heat * 12, { reach: 1 + heat * 0.2 });
+  scene.shouts.push({
+    x: pose.x, y: pose.y, text: scene.combo > 1 ? `連發 x${scene.combo}` : '滿載！', size: 1 + heat * 0.12, color: game.colors[id], age: 0, life: 1100,
+  });
+  sounds.full(scene.combo);
+  replay($('count'), 'cheer');
 }
 
 const easeInOut = (t) => t * t * (3 - 2 * t);
@@ -376,7 +408,7 @@ function turnRing() {
   }
   if (boarded.length) {
     scene.settled = false;
-    $('left').textContent = game.waiting();
+    showWaiting();
   }
 }
 
@@ -425,6 +457,7 @@ function update(dt) {
     p.y -= p.rise * dt;
     return p.age < p.life;
   });
+  scene.shouts = scene.shouts.filter((shout) => (shout.age += dt) < shout.life);
   scene.nudges.clear();
   scene.bumps = scene.bumps.filter((bump) => {
     bump.t += dt / Math.min(420, 180 + bump.reach);
@@ -452,16 +485,46 @@ function update(dt) {
 function finishLevel() {
   scene.finished = true;
   sounds.win();
-  const { number, tier } = game.level;
+  const { number } = game.level;
+  const { boosters, bestCombo } = store;
   store.number = number + 1;
   store.level = store.state = undefined;
   writeStore();
+  for (const x of [0.12, 0.5, 0.88]) burstConfetti(renderer.width * x, renderer.lane, 45, { reach: 2.6, rise: 0.28, size: 1.1 });
+  const ending = scene;
+  setTimeout(() => scene === ending && showWin({ number, boosters, bestCombo }), FINALE_TIME);
+}
+
+function showWin({ number, boosters, bestCombo }) {
+  const { tier, cars } = game.level;
+  const stars = boosters === 0 ? 3 : boosters <= 2 ? 2 : 1;
   openDialog({
     mood: 'win',
     title: '過關！',
-    body: `第 ${number} 關（${TIERS[tier]}）完成，所有乘客都上車了`,
+    body: `第 ${number} 關（${TIERS[tier]}）${boosters ? '完成' : '全靠自己解開！'}`,
     actions: [{ label: '下一關', primary: true, run: () => startLevel(number + 1) }],
   });
+  $('stars').setAttribute('aria-label', `${stars} 顆星`);
+  [...$('stars').children].forEach((star, i) => {
+    star.classList.toggle('earned', i < stars);
+    star.style.setProperty('--delay', `${STAR_DELAYS[i]}s`);
+    if (i < stars) sounds.star(i, STAR_DELAYS[i] + 0.15);
+  });
+  const facts = [['載客', game.queue.length], ['出車', cars.length], ['最高連發', Math.max(1, bestCombo)]];
+  $('facts').replaceChildren(...facts.map(([label, value]) => {
+    const fact = document.createElement('div');
+    const figure = document.createElement('b');
+    figure.textContent = value;
+    fact.append(figure, label);
+    return fact;
+  }));
+  const reached = ((number - 1) % JOURNEY) + 1;
+  $('journey').replaceChildren(...Array.from({ length: JOURNEY }, (_, i) => {
+    const stop = document.createElement('i');
+    stop.className = i + 1 < reached ? 'passed' : i + 1 === reached ? 'passed latest' : '';
+    return stop;
+  }));
+  $('journey-text').textContent = reached === JOURNEY ? '這一段全部完成，進入下一段！' : `再過 ${JOURNEY - reached} 關，完成這一段`;
   celebrate($('fireworks'));
 }
 
@@ -500,7 +563,7 @@ function openMenu() {
 
 function isBusy() {
   return (
-    scene.movers.length || scene.walkers.length || scene.leaving.length || scene.puffs.length || scene.bumps.length || scene.nudges.size || scene.confetti.length ||
+    scene.movers.length || scene.walkers.length || scene.leaving.length || scene.puffs.length || scene.bumps.length || scene.nudges.size || scene.confetti.length || scene.shouts.length ||
     scene.picking || scene.hintCar >= 0 || game.waiting() > 0
   );
 }

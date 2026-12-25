@@ -37,8 +37,18 @@ export const sounds = {
     lastBoard = now;
     tone({ from: 480 + 420 * progress, length: 0.06, volume: 0.07 });
   },
-  full: () => [660, 880].forEach((from, i) => tone({ from, length: 0.13, delay: i * 0.08 })),
+  full(combo) {
+    const lift = 2 ** (Math.min(combo - 1, 7) / 6);
+    [660, 880, 1320].slice(0, combo > 1 ? 3 : 2).forEach((from, i) => tone({ from: from * lift, length: 0.14, delay: i * 0.07 }));
+  },
   tool: () => tone({ from: 420, to: 840, length: 0.2, type: 'triangle' }),
-  win: () => [523, 659, 784, 1047].forEach((from, i) => tone({ from, length: 0.25, delay: i * 0.11 })),
+  win() {
+    [523, 659, 784, 1047].forEach((from, i) => tone({ from, length: 0.25, delay: i * 0.11 }));
+    [523, 659, 784, 1047].forEach((from) => tone({ from, length: 0.9, delay: 0.5, type: 'triangle', volume: 0.06 }));
+  },
+  star: (index, delay) => [1047, 1319, 1568].slice(index, index + 1).forEach((from) => {
+    tone({ from, length: 0.3, delay, volume: 0.14 });
+    tone({ from: from * 2, length: 0.2, delay: delay + 0.05, volume: 0.05 });
+  }),
   stuck: () => [330, 262].forEach((from, i) => tone({ from, length: 0.28, delay: i * 0.18, type: 'triangle' })),
 };
