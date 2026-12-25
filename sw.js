@@ -1,8 +1,8 @@
-const CACHE = 'bus-sort-1';
+const CACHE = 'bus-sort-2';
 const FILES = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
-  'src/main.js', 'src/render.js', 'src/engine.js', 'src/geometry.js', 'src/generator.js',
+  'src/main.js', 'src/render.js', 'src/art.js', 'src/engine.js', 'src/geometry.js', 'src/generator.js',
   'src/bots.js', 'src/rng.js', 'src/audio.js', 'src/worker.js',
 ];
 

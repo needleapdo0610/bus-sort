@@ -1,7 +1,7 @@
 import {
-  CAR_TYPES, CAR_WIDTH, GARAGE_SIZE, carBox, exitCorridor, garageBox, overlaps,
+  CAR_TYPES, GARAGE_SIZE, carBox, exitCorridor, garageBox, overlaps,
 } from './geometry.js';
-import { BASE_SLOTS, Game } from './engine.js';
+import { Game } from './engine.js';
 import { winRate } from './bots.js';
 import { createRng, mixSeed } from './rng.js';
 
@@ -17,7 +17,7 @@ const TIER_TUNING = [
   { windows: [1, 2, 2], runs: [6, 12] },
   { windows: [2, 3], runs: [4, 10] },
   { windows: [3, 4], runs: [3, 8] },
-  { windows: [4, 5], runs: [2, 6] },
+  { windows: [3, 4], runs: [2, 6] },
 ];
 
 const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
@@ -61,7 +61,7 @@ export function levelSpec(level) {
     mystery: has('mystery') ? { chance: introduces('mystery') ? 1 : 0.5, share: 0.12 + 0.15 * progress } : null,
     garage: has('garage') ? { chance: introduces('garage') ? 1 : 0.5, max: level < 40 ? 1 : 2 } : null,
     lock: has('lock') ? { chance: introduces('lock') ? 1 : 0.5, max: level < 50 ? 1 : 3 } : null,
-    typeWeights: level <= 3 ? [0.8, 0.2, 0] : level <= 10 ? [0.6, 0.32, 0.08] : [0.52, 0.32, 0.16],
+    typeWeights: level <= 2 ? [0.8, 0.2, 0] : level <= 10 ? [0.6, 0.32, 0.08] : [0.52, 0.32, 0.16],
   };
 }
 
@@ -75,30 +75,42 @@ const rotate = (x, y, degrees) => {
   return [x * Math.cos(r) - y * Math.sin(r), x * Math.sin(r) + y * Math.cos(r)];
 };
 
+function columnTypes(rng, rowType) {
+  if (rowType === 's' || rng.chance(0.6)) return [rowType];
+  return rowType === 'l' ? ['s', 's'] : ['s'];
+}
+
 function* stripes(rng, spec, tilt) {
   for (let y = -75; y < 75; ) {
-    const type = pickType(rng, spec.typeWeights);
-    const length = CAR_TYPES[type].length;
-    const shift = rng.next() * CAR_WIDTH;
-    for (let x = -75 + shift; x < 75; x += CAR_WIDTH + GAP) {
-      const [px, py] = rotate(x, y + length / 2, tilt);
-      yield { x: px, y: py, angle: 90 + tilt, type };
+    const rowType = pickType(rng, spec.typeWeights);
+    for (let x = -75 + rng.next() * 7; x < 75; ) {
+      const types = columnTypes(rng, rowType);
+      const { width } = CAR_TYPES[types[0]];
+      let top = y;
+      for (const type of types) {
+        const { length } = CAR_TYPES[type];
+        const [px, py] = rotate(x + width / 2, top + length / 2, tilt);
+        yield { x: px, y: py, angle: 90 + tilt, type };
+        top += length + GAP;
+      }
+      x += width + GAP;
     }
-    y += length + GAP;
+    y += CAR_TYPES[rowType].length + GAP;
   }
 }
 
 function* rings(rng, spec, radial) {
   for (let r = radial ? 11 : 5; r < 70; ) {
     const type = pickType(rng, spec.typeWeights);
-    const length = CAR_TYPES[type].length;
-    const center = r + (radial ? length : CAR_WIDTH) / 2;
+    const { length, width } = CAR_TYPES[type];
+    const depth = radial ? length : width;
+    const center = r + depth / 2;
     const offset = rng.next() * 360;
     for (let degrees = 0; degrees < 360; degrees += 2) {
       const [x, y] = rotate(center, 0, offset + degrees);
       yield { x, y, angle: offset + degrees + (radial ? 0 : 90), type };
     }
-    r += (radial ? length : CAR_WIDTH) + GAP + 1.2;
+    r += depth + GAP + 1.2;
   }
 }
 
@@ -305,7 +317,7 @@ function buildCandidate(spec, rng) {
   addLocks(rng, spec, cars);
 
   const tuning = TIER_TUNING[spec.tier];
-  const window = Math.min(BASE_SLOTS, rng.pick(tuning.windows));
+  const window = rng.pick(tuning.windows);
   const level = {
     number: spec.level,
     tier: spec.tier,

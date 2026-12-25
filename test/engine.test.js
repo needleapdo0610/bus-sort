@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Game, MAX_SLOTS, STATUS } from '../src/engine.js';
+import { BASE_SLOTS, Game, MAX_SLOTS, STATUS } from '../src/engine.js';
 import { shuffleCarColors } from '../src/bots.js';
 import { generateLevel } from '../src/generator.js';
 import { createRng } from '../src/rng.js';
@@ -37,24 +37,28 @@ test('only the front of the queue boards and the first arrival fills first', () 
 });
 
 test('full slots with nobody to board is stuck, and each remedy unsticks it', () => {
-  const level = makeLevel([1, 1, 1, 1, 1, 0].map((c) => car(c)), people([0, 4], [1, 20]));
+  const level = makeLevel([...Array(BASE_SLOTS).fill(1), 0].map((c) => car(c)), people([0, 4], [1, 4 * BASE_SLOTS]));
   const stuck = () => {
     const game = new Game(level);
-    for (let id = 0; id < 5; id++) drive(game, id);
+    for (let id = 0; id < BASE_SLOTS; id++) drive(game, id);
     assert.ok(game.isStuck());
-    assert.equal(game.dispatch(5).reason, 'full');
+    assert.equal(game.dispatch(BASE_SLOTS).reason, 'full');
     return game;
   };
   const withSlot = stuck();
   withSlot.addSlot();
-  drive(withSlot, 5);
+  drive(withSlot, BASE_SLOTS);
   assert.ok(withSlot.isWon());
   const sorted = stuck();
   sorted.sortPassengers();
   sorted.boardAll();
   assert.ok(!sorted.isStuck());
-  drive(sorted, 5);
+  drive(sorted, BASE_SLOTS);
   assert.ok(sorted.isWon());
+});
+
+test('a new game starts with four slots', () => {
+  assert.equal(new Game(generateLevel(1)).slots.length, 4);
 });
 
 test('mystery color is revealed once unblocked', () => {

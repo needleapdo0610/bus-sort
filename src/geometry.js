@@ -1,8 +1,7 @@
-export const CAR_WIDTH = 7;
 export const CAR_TYPES = {
-  s: { capacity: 4, length: 10 },
-  m: { capacity: 12, length: 14 },
-  l: { capacity: 24, length: 20 },
+  s: { capacity: 4, length: 10, width: 6.2 },
+  m: { capacity: 12, length: 14.5, width: 7.2 },
+  l: { capacity: 24, length: 21, width: 8.4 },
 };
 export const GARAGE_SIZE = 10;
 
@@ -14,8 +13,10 @@ export function box(x, y, angle, length, width) {
   return { x, y, ux: Math.cos(r), uy: Math.sin(r), hl: length / 2, hw: width / 2 };
 }
 
-export const carBox = (car, inflate = 0) =>
-  box(car.x, car.y, car.angle, CAR_TYPES[car.type].length + inflate, CAR_WIDTH + inflate);
+export function carBox(car, inflate = 0) {
+  const { length, width } = CAR_TYPES[car.type];
+  return box(car.x, car.y, car.angle, length + inflate, width + inflate);
+}
 
 export const garageBox = (garage, inflate = 0) =>
   box(garage.x, garage.y, garage.angle, GARAGE_SIZE + inflate, GARAGE_SIZE + inflate);
@@ -37,8 +38,8 @@ export function overlaps(a, b) {
 }
 
 export function exitCorridor(car, distance = EXIT_DISTANCE) {
-  const length = CAR_TYPES[car.type].length + distance;
-  const c = box(car.x, car.y, car.angle, length, CAR_WIDTH - CORRIDOR_SHRINK);
+  const { length, width } = CAR_TYPES[car.type];
+  const c = box(car.x, car.y, car.angle, length + distance, width - CORRIDOR_SHRINK);
   c.x += (c.ux * distance) / 2;
   c.y += (c.uy * distance) / 2;
   return c;

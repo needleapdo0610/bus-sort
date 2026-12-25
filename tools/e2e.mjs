@@ -157,7 +157,7 @@ async function stuckAndBoosters() {
   check((await dialogOpen()) === '車格塞滿了', 'stuck state lost after reopening');
   await page.clickOn('#dialog-actions button:nth-child(1)');
   await sleep(400);
-  check((await look()).slots.length === 6, 'add slot failed');
+  check((await look()).slots.length === 5, 'add slot failed');
   const beforeSort = (await look()).left;
   await page.clickOn('#sort');
   await sleep(6000);
@@ -168,7 +168,7 @@ async function stuckAndBoosters() {
   await page.go('./');
   await page.evaluate(HELPERS);
   const resumed = await look();
-  check(resumed.left === after.left && resumed.slots.length === 6, 'progress lost after reopening');
+  check(resumed.left === after.left && resumed.slots.length === 5, 'progress lost after reopening');
 
   await page.clickOn('#menu');
   await page.clickOn('#dialog-actions button:nth-child(2)');

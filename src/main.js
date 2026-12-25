@@ -1,4 +1,4 @@
-import { Game, MAX_SLOTS, STATUS } from './engine.js';
+import { BASE_SLOTS, Game, MAX_SLOTS, STATUS } from './engine.js';
 import { FEATURE_LEVELS, TIERS, generateLevel } from './generator.js';
 import { carBox, freeDistance, garageBox } from './geometry.js';
 import { shuffleCarColors } from './bots.js';
@@ -7,6 +7,7 @@ import { Renderer } from './render.js';
 import { setSoundEnabled, sounds, unlockAudio } from './audio.js';
 
 const SAVE_KEY = 'bus-sort-save-v1';
+const BOARD_FORMAT = 2;
 const BOARD_INTERVAL = 30;
 const DRIVE_SPEED = 1.15;
 const WALK_TIME = 230;
@@ -33,6 +34,7 @@ function readSave() {
 
 function save() {
   if (game) {
+    store.format = BOARD_FORMAT;
     store.level = game.level;
     store.state = game.snapshot();
   }
@@ -73,7 +75,7 @@ function startLevel(number, { restart = false } = {}) {
 }
 
 function resumeSavedBoard() {
-  if (!store.level || !store.state) return false;
+  if (store.format !== BOARD_FORMAT || !store.level || !store.state) return false;
   try {
     begin(new Game(store.level, store.state));
   } catch {
@@ -105,7 +107,7 @@ function introduce() {
   if (number === 1) {
     scene.hintCar = game.movableCars().find((id) => game.colors[id] === game.queue[0]) ?? game.movableCars()[0];
     showTip('點車開出去，載走隊伍最前面的同色乘客');
-  } else if (number === 2) showTip('車格只有 5 個，先開出隊伍前面需要的顏色');
+  } else if (number === 2) showTip(`車格只有 ${BASE_SLOTS} 個，先開出隊伍前面需要的顏色`);
   else if (number === FEATURE_LEVELS.mystery) showTip('神秘車：前方清空後才會露出顏色');
   else if (number === FEATURE_LEVELS.garage) showTip('車庫：門口的車開走，就會再開出下一台');
   else if (number === FEATURE_LEVELS.lock) showTip('上鎖的車：先開走帶同色鑰匙的車才能解鎖');
@@ -147,7 +149,8 @@ function toast(text) {
   toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2000);
 }
 
-function openDialog({ title, body, actions }) {
+function openDialog({ title, body, actions, mood = '' }) {
+  $('overlay').dataset.mood = mood;
   $('dialog-title').textContent = title;
   $('dialog-body').textContent = body;
   $('dialog-actions').replaceChildren(
@@ -292,7 +295,7 @@ function boardPassengers(dt) {
       return;
     }
     const start = renderer.queueHead();
-    scene.walkers.push({ color: boarded.color, start, end: renderer.slotPose(boarded.slot, game.slots.length), t: 0, x: start.x, y: start.y, size: 1 });
+    scene.walkers.push({ color: boarded.color, index: game.head - 1, start, end: renderer.slotPose(boarded.slot, game.slots.length), t: 0, x: start.x, y: start.y, size: 1 });
     scene.queueOffset += 1;
     sounds.board(game.filled[boarded.id] / game.capacity(boarded.id));
     if (boarded.full) {
@@ -323,7 +326,7 @@ function update(dt) {
     const t = Math.min(1, w.t);
     w.x = w.start.x + (w.end.x - w.start.x) * t;
     w.y = w.start.y + (w.end.y - w.start.y) * t - Math.sin(t * Math.PI) * 9;
-    w.size = 1 - 0.35 * t;
+    w.size = 1 - 0.4 * t;
     return w.t < 1;
   });
   scene.nudges.clear();
@@ -359,6 +362,7 @@ function finishLevel() {
   store.level = store.state = undefined;
   writeStore();
   openDialog({
+    mood: 'win',
     title: '過關！',
     body: `第 ${number} 關（${TIERS[tier]}）完成，所有乘客都上車了`,
     actions: [{ label: '下一關', primary: true, run: () => startLevel(number + 1) }],
@@ -373,7 +377,7 @@ function showStuck() {
   if (game.slots.length < MAX_SLOTS) actions.push({ label: '加一個車格', primary: true, run: tools['add-slot'] });
   actions.push({ label: '乘客排序', primary: !actions.length, run: tools.sort });
   actions.push({ label: '重玩這關', run: restart }, { label: '先看看場面' });
-  openDialog({ title: '車格塞滿了', body: '隊伍最前面的乘客沒有同色車可上。用道具解圍，或重玩這關', actions });
+  openDialog({ mood: 'stuck', title: '車格塞滿了', body: '最前面的乘客沒有同色車可上', actions });
 }
 
 const restart = () => startLevel(game.level.number, { restart: true });

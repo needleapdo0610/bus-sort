@@ -1,4 +1,4 @@
-import { STATUS } from './engine.js';
+import { STATUS, VISIBLE_PASSENGERS } from './engine.js';
 
 function colorsNeededNext(game) {
   const spare = {};
@@ -6,7 +6,8 @@ function colorsNeededNext(game) {
     spare[game.colors[id]] = (spare[game.colors[id]] ?? 0) + game.seatsLeft(id);
   }
   const needed = [];
-  for (let i = game.head; i < game.queue.length && needed.length < 4; i++) {
+  const horizon = Math.min(game.queue.length, game.head + VISIBLE_PASSENGERS);
+  for (let i = game.head; i < horizon; i++) {
     const color = game.queue[i];
     if (spare[color] > 0) spare[color]--;
     else if (!needed.includes(color)) needed.push(color);
