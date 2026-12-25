@@ -98,10 +98,10 @@ const HELPERS = `(async () => {
     const saved = JSON.parse(localStorage.getItem('bus-sort-save-v1'));
     const game = new Game(saved.level, saved.state);
     const mirror = new Renderer(document.createElement('canvas'));
-    const top = ($('tip').hidden ? $('hud') : $('tip')).getBoundingClientRect().bottom + 4;
+    const top = ($('tip').hidden ? $('hud') : $('tip')).getBoundingClientRect().bottom + 14;
     mirror.layout({ width: innerWidth, height: innerHeight, top, bottom: $('tools').getBoundingClientRect().top }, saved.level);
     const at = (id) => { const p = mirror.lotPose(saved.level.cars[id]); return [p.x, p.y]; };
-    return { status: game.status, colors: game.colors, slots: game.slots, left: game.queue.length - game.head,
+    return { status: game.status, colors: game.colors, slots: game.slots, left: game.waiting(), ring: game.ring, spare: (({ x, y }) => [x, y])(mirror.slotCenter(game.slots.length, game.slots.length)),
       stuck: game.isStuck(), movable: game.movableCars().map((id) => [id, ...at(id)]),
       blocked: game.status.flatMap((s, id) => s === 1 && !game.canMove(id) ? [[id, ...at(id)]] : []) };
   };
@@ -109,6 +109,7 @@ const HELPERS = `(async () => {
 
 async function solves(number, size) {
   const page = await openPage(`./?level=${number}`, size);
+  if (shots) await sleep(4500);
   await page.shot(`level-${number}-${size?.join('x') ?? 'default'}`);
   const result = await page.evaluate(`import('./tools/autoplay.js').then((m) => m.autoplay(${number}))`);
   check(result.won, JSON.stringify(result));
@@ -117,7 +118,7 @@ async function solves(number, size) {
 }
 
 async function stuckAndBoosters() {
-  const page = await openPage('./', undefined, seed(24));
+  const page = await openPage('./', undefined, seed(100));
   await page.evaluate(HELPERS);
   const look = () => page.evaluate('look()');
   const start = await look();
@@ -140,11 +141,11 @@ async function stuckAndBoosters() {
   check((await look()).status[liftId] >= 3, 'airlifted car did not arrive');
 
   const dialogOpen = () => page.evaluate(`!document.getElementById('overlay').hidden && document.getElementById('dialog-title').textContent`);
-  for (let i = 0; i < 20 && !(await dialogOpen()); i++) {
+  for (let i = 0; i < 60 && !(await dialogOpen()); i++) {
     const s = await look();
     if (!s.slots.includes(-1)) { await sleep(500); continue; }
-    const front = await page.evaluate(`(()=>{const s=JSON.parse(localStorage.getItem('bus-sort-save-v1')).state;return s.queue[s.head]})()`);
-    const pick = s.movable.find(([id]) => s.colors[id] !== front) ?? s.movable[0];
+    const onRing = ([id]) => s.ring.filter((color) => color === s.colors[id]).length;
+    const pick = s.movable.sort((a, b) => onRing(a) - onRing(b))[0];
     await page.click(pick[1], pick[2]);
     await sleep(1800);
   }
@@ -160,7 +161,8 @@ async function stuckAndBoosters() {
   check((await look()).slots.length === 5, 'add slot failed');
   const beforeSort = (await look()).left;
   await page.clickOn('#sort');
-  await sleep(6000);
+  for (let i = 0; i < 60 && (await look()).slots.some((id) => id >= 0); i++) await sleep(500);
+  await sleep(1500);
   const after = await look();
   check(after.left < beforeSort && after.slots.every((id) => id < 0), 'sorted passengers did not empty the slots');
   await page.shot('after-sort');
@@ -198,6 +200,13 @@ async function tapsWhileDriving() {
   await sleep(4000);
   const state = await page.evaluate('look()');
   check(!state.status.includes(2), 'a car never arrived');
+  await page.shot('boarding');
+  await page.evaluate(`document.getElementById('restart').click()`);
+  await page.clickOn('#dialog-actions button:nth-child(1)');
+  await sleep(200);
+  const [x, y] = await page.evaluate('look().spare');
+  await page.click(x, y);
+  check((await page.evaluate('look()')).slots.length === 5, 'tapping a green slot did not open it');
   check(!page.errors.length, page.errors.join('\n'));
 }
 

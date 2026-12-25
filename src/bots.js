@@ -1,18 +1,10 @@
-import { STATUS, VISIBLE_PASSENGERS } from './engine.js';
+import { STATUS } from './engine.js';
 
 function colorsNeededNext(game) {
-  const spare = {};
-  for (const id of game.parked) {
-    spare[game.colors[id]] = (spare[game.colors[id]] ?? 0) + game.seatsLeft(id);
-  }
-  const needed = [];
-  const horizon = Math.min(game.queue.length, game.head + VISIBLE_PASSENGERS);
-  for (let i = game.head; i < horizon; i++) {
-    const color = game.queue[i];
-    if (spare[color] > 0) spare[color]--;
-    else if (!needed.includes(color)) needed.push(color);
-  }
-  return needed;
+  const unserved = new Map();
+  for (const color of game.ring) if (color >= 0) unserved.set(color, (unserved.get(color) ?? 0) + 1);
+  for (const id of game.parked) unserved.delete(game.colors[id]);
+  return [...unserved].sort((a, b) => b[1] - a[1]).map(([color]) => color);
 }
 
 function chooseGreedy(game, movable, rng) {

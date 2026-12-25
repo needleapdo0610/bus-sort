@@ -1,52 +1,41 @@
 import {
-  PALETTE, PERSON_SIZE, paintBadge, paintCar, paintGarage, paintHelicopter, paintLawn, paintPath, paintPerson,
-  paintRoads, paintSeatCounter, paintSlot, paintStation, paintTrees, roundRect,
+  PALETTE, PERSON_SIZE, paintBadge, paintCar, paintField, paintGarage, paintHelicopter, paintPerson, paintSeatCounter,
+  paintSlot, roundRect,
 } from './art.js';
-import { STATUS, VISIBLE_PASSENGERS } from './engine.js';
+import { ENTRY_ROW, LANES, RING_ROWS, STATUS } from './engine.js';
 import { lotBounds } from './generator.js';
 import { CAR_TYPES } from './geometry.js';
 
 const MIN_LOT_SPAN = 52;
-const QUEUE_START = 14;
+const SLOT_COLUMNS = 7;
+const SLOT_TILT = 0.3;
+const ROAD_ROWS = 14;
+const EXIT_ANGLE = Math.PI / 2;
 
-function pointOnPath(path, distance) {
-  let left = Math.max(0, distance);
-  for (const seg of path) {
-    if (left <= seg.length) {
-      const t = left / seg.length;
-      if (seg.radius) {
-        const a = seg.start + seg.sweep * t;
-        const heading = a + (Math.sign(seg.sweep) * Math.PI) / 2;
-        return { x: seg.cx + Math.cos(a) * seg.radius, y: seg.cy + Math.sin(a) * seg.radius, heading };
-      }
-      return {
-        x: seg.x0 + (seg.x1 - seg.x0) * t,
-        y: seg.y0 + (seg.y1 - seg.y0) * t,
-        heading: Math.atan2(seg.y1 - seg.y0, seg.x1 - seg.x0),
-      };
-    }
-    left -= seg.length;
+export const SLOT_HEADING = -Math.PI / 2 - SLOT_TILT;
+
+const mix = (a, b, t) => a + (b - a) * t;
+
+function buildRing(cx, cy, outerX, outerY) {
+  const innerX = outerX * 0.55;
+  const innerY = outerY * 0.42;
+  const samples = [];
+  let length = 0;
+  const steps = 720;
+  for (let i = 0; i <= steps; i++) {
+    const angle = EXIT_ANGLE - (i / steps) * Math.PI * 2;
+    const x = (Math.cos(angle) * (outerX + innerX)) / 2;
+    const y = (Math.sin(angle) * (outerY + innerY)) / 2;
+    if (i) length += Math.hypot(x - samples[i - 1].x, y - samples[i - 1].y);
+    samples.push({ x, y, angle, length });
   }
-  return null;
-}
-
-const line = (x0, y0, x1, y1) => ({ x0, y0, x1, y1, length: Math.hypot(x1 - x0, y1 - y0) });
-const arc = (cx, cy, radius, start, sweep) => ({ cx, cy, radius, start, sweep, length: Math.abs(sweep) * radius });
-
-function buildQueuePath(area) {
-  const middle = area.x + area.w / 2;
-  const low = area.y + area.h - 27;
-  const radius = Math.min(27, (area.h - 70) / 2);
-  const bend = 14;
-  const right = area.x + area.w - 24 - radius;
-  const station = area.x + area.w * 0.46;
-  return [
-    line(middle, area.y + area.h, middle, low + bend),
-    arc(middle + bend, low + bend, bend, Math.PI, Math.PI / 2),
-    line(middle + bend, low, right, low),
-    arc(right, low - radius, radius, Math.PI / 2, -Math.PI),
-    line(right, low - radius * 2, station, low - radius * 2),
-  ];
+  const angles = [];
+  for (let i = 0, k = 0; i <= RING_ROWS * 16; i++) {
+    const wanted = (i / (RING_ROWS * 16)) * length;
+    while (k < steps && samples[k].length < wanted) k++;
+    angles.push(samples[k].angle);
+  }
+  return { cx, cy, outerX, outerY, innerX, innerY, gate: outerX * 0.2, angles, spacing: length / RING_ROWS };
 }
 
 export class Renderer {
@@ -66,17 +55,18 @@ export class Renderer {
     this.sprites.clear();
 
     const usable = bottom - top;
-    const queueHeight = Math.min(178, Math.max(124, usable * 0.24));
-    const slotHeight = Math.min(92, Math.max(66, usable * 0.13));
-    this.queueArea = { x: 0, y: top, w: width, h: queueHeight };
-    this.slotArea = { x: 8, y: top + queueHeight + 26, w: width - 16, h: slotHeight };
-    const lotTop = this.slotArea.y + slotHeight + 26;
-    this.lotArea = { x: 26, y: lotTop, w: width - 52, h: bottom - lotTop - 24 };
-    this.queuePath = buildQueuePath(this.queueArea);
-    this.queueLength = this.queuePath.reduce((sum, s) => sum + s.length, 0);
-    this.queueStep = (this.queueLength - QUEUE_START) / VISIBLE_PASSENGERS;
-    const rowTop = this.queuePath.at(-1).y1;
-    this.station = { x: 12, y: top + 4, w: width * 0.46 - 4, h: rowTop + 20 - top - 4 };
+    const ringHeight = Math.min(200, Math.max(128, usable * 0.27));
+    const outerY = ringHeight / 2 - 5;
+    this.ring = buildRing(width / 2, top + ringHeight / 2, Math.min(width * 0.37, outerY * 1.72), outerY);
+    this.road = this.buildRoad();
+    this.personScale = Math.min(1.25, this.ring.spacing / 17);
+
+    const yardTop = top + ringHeight + 4;
+    const slotHeight = Math.min(66, Math.max(48, usable * 0.095));
+    this.slotArea = { x: 30, y: yardTop + 14, w: width - 60, h: slotHeight };
+    this.lane = this.slotArea.y + slotHeight + 38;
+    const lotTop = this.lane + 14;
+    this.lotArea = { x: 30, y: lotTop + 22, w: width - 60, h: bottom - lotTop - 46 };
 
     const b = lotBounds(level);
     const w = Math.max(MIN_LOT_SPAN, b.maxX - b.minX);
@@ -84,8 +74,8 @@ export class Renderer {
     this.scale = Math.min(this.lotArea.w / w, this.lotArea.h / h);
     this.originX = this.lotArea.x + this.lotArea.w / 2 - ((b.minX + b.maxX) / 2) * this.scale;
     this.originY = this.lotArea.y + this.lotArea.h / 2 - ((b.minY + b.maxY) / 2) * this.scale;
-    this.carScale = Math.min(this.scale, (slotHeight - 10) / CAR_TYPES.l.length);
-    this.background = this.paintBackground();
+    this.carScale = Math.min(this.scale, (slotHeight + 2) / CAR_TYPES.l.length);
+    this.background = this.paintLayer((ctx) => paintField(ctx, { width, height, ring: this.ring, road: this.road, yardTop, lotTop }));
   }
 
   lotPose(car) {
@@ -97,27 +87,80 @@ export class Renderer {
     };
   }
 
-  slotRect(index, count) {
-    const pitch = Math.min(66, this.slotArea.w / count);
-    const x = this.slotArea.x + this.slotArea.w / 2 + (index - count / 2) * pitch;
-    return { x: x + 2, y: this.slotArea.y, w: pitch - 4, h: this.slotArea.h };
+  buildRoad() {
+    const merge = this.ringSpot(ENTRY_ROW, (LANES - 1) / 2);
+    const end = { x: this.width - 22, y: -70 };
+    const bend = { x: this.width - 30, y: merge.y - 34 };
+    const points = [];
+    let length = 0;
+    for (let i = 0; i <= 80; i++) {
+      const t = i / 80;
+      const x = mix(mix(merge.x, bend.x, t), mix(bend.x, end.x, t), t);
+      const y = mix(mix(merge.y, bend.y, t), mix(bend.y, end.y, t), t);
+      if (i) length += Math.hypot(x - points[i - 1].x, y - points[i - 1].y);
+      points.push({ x, y, length });
+    }
+    return { points, length, width: this.ring.outerX * 0.44 };
+  }
+
+  ringSpot(row, lane) {
+    const { cx, cy, outerX, outerY, innerX, innerY, angles } = this.ring;
+    const turn = (((row / RING_ROWS) % 1) + 1) % 1;
+    const at = turn * (angles.length - 1);
+    const low = Math.floor(at);
+    const angle = mix(angles[low], angles[Math.min(low + 1, angles.length - 1)], at - low);
+    const t = 0.15 + (0.7 * lane) / (LANES - 1);
+    return { x: cx + Math.cos(angle) * mix(innerX, outerX, t), y: cy + Math.sin(angle) * mix(innerY, outerY, t) };
+  }
+
+  roadSpot(row, lane) {
+    const { points, length, width } = this.road;
+    const wanted = row * this.ring.spacing;
+    if (wanted > length) return null;
+    const i = Math.max(1, points.findIndex((p) => p.length >= wanted));
+    const a = points[i - 1];
+    const b = points[i];
+    const t = (wanted - a.length) / (b.length - a.length);
+    const heading = Math.atan2(b.y - a.y, b.x - a.x);
+    const side = (lane / (LANES - 1) - 0.5) * width * 0.7;
+    return { x: mix(a.x, b.x, t) - Math.sin(heading) * side, y: mix(a.y, b.y, t) + Math.cos(heading) * side };
+  }
+
+  slotCenter(index, count) {
+    const columns = Math.max(SLOT_COLUMNS, count);
+    const pitch = Math.min(54, this.slotArea.w / columns);
+    return {
+      x: this.width / 2 + (index - (columns - 1) / 2) * pitch,
+      y: this.slotArea.y + this.slotArea.h / 2,
+      w: Math.min(36, pitch * 0.72),
+      h: this.slotArea.h,
+      pitch,
+    };
   }
 
   slotPose(index, count) {
-    const r = this.slotRect(index, count);
-    return { x: r.x + r.w / 2, y: r.y + r.h / 2, heading: -Math.PI / 2, scale: Math.min(this.carScale, (r.w - 6) / CAR_TYPES.l.width) };
+    const { x, y, w } = this.slotCenter(index, count);
+    return { x, y, heading: SLOT_HEADING, scale: Math.min(this.carScale, (w + 2) / CAR_TYPES.l.width) };
   }
 
-  queueHead() {
-    return { x: this.width / 2, y: this.queueArea.y + this.queueArea.h };
+  approach(target) {
+    return { x: target.x + Math.tan(SLOT_TILT) * (this.lane - target.y), y: this.lane };
+  }
+
+  spareSlotAt(game, x, y) {
+    for (let i = game.slots.length; i < SLOT_COLUMNS; i++) {
+      const slot = this.slotCenter(i, game.slots.length);
+      if (Math.abs(x - slot.x) < slot.pitch / 2 && Math.abs(y - slot.y) < slot.h / 2 + 4) return true;
+    }
+    return false;
   }
 
   driveRoute(start, slotIndex, slotCount) {
     const target = this.slotPose(slotIndex, slotCount);
     const lane = {
-      left: this.lotArea.x - 13,
-      right: this.lotArea.x + this.lotArea.w + 13,
-      top: this.lotArea.y - 13,
+      left: this.lotArea.x - 12,
+      right: this.lotArea.x + this.lotArea.w + 12,
+      top: this.lane,
       bottom: this.lotArea.y + this.lotArea.h + 12,
     };
     const dx = Math.cos(start.heading);
@@ -134,7 +177,7 @@ export class Renderer {
     } else if (tx <= ty) {
       points.push({ x: exit.x, y: lane.top });
     }
-    points.push({ x: target.x, y: lane.top }, target);
+    points.push(this.approach(target), target);
     return points.map(({ x, y }) => ({ x, y }));
   }
 
@@ -146,19 +189,6 @@ export class Renderer {
     ctx.scale(this.ratio, this.ratio);
     paint(ctx);
     return layer;
-  }
-
-  paintBackground() {
-    const { queueArea: q, lotArea, width } = this;
-    const curb = q.y + q.h + 4;
-    return this.paintLayer((ctx) => {
-      paintLawn(ctx, width, curb, q.y);
-      const points = [{ x: width / 2, y: curb }];
-      for (let d = 0; d <= this.queueLength; d += 4) points.push(pointOnPath(this.queuePath, d));
-      paintPath(ctx, points);
-      paintTrees(ctx, [[22, curb - 30, 15], [54, curb - 20, 11], [width - 14, q.y + 12, 13]]);
-      paintRoads(ctx, width, curb, this.height, lotArea);
-    });
   }
 
   sprite(key, width, height, paint) {
@@ -197,24 +227,38 @@ export class Renderer {
   }
 
   drawPerson(color, x, y, size = 1) {
-    const { width, height } = PERSON_SIZE;
-    const entry = this.sprite(`person|${color}`, width, height, (ctx) => paintPerson(ctx, color));
-    this.ctx.drawImage(entry.canvas, x - (width * size) / 2, y - (height * size) / 2, width * size, height * size);
+    const grow = this.personScale;
+    const width = PERSON_SIZE.width * grow;
+    const height = PERSON_SIZE.height * grow;
+    const entry = this.sprite(`person|${color}`, width, height, (ctx) => {
+      ctx.scale(grow, grow);
+      paintPerson(ctx, color);
+    });
+    this.ctx.drawImage(entry.canvas, x - (width * size) / 2, y - height * size * 0.62, width * size, height * size);
   }
 
-  drawQueue(game, offset) {
-    const visible = [];
-    const count = Math.min(VISIBLE_PASSENGERS, game.queue.length - game.head);
-    for (let i = 0; i < count; i++) {
-      const spot = pointOnPath(this.queuePath, QUEUE_START + (i + offset) * this.queueStep);
-      if (!spot) break;
-      visible.push({ x: spot.x, y: spot.y - 9, color: game.queue[game.head + i] });
+  drawPassengers({ game, ringPhase, entering, roadOffset }) {
+    const crowd = [];
+    game.ring.forEach((color, cell) => {
+      if (color < 0) return;
+      const lane = cell % LANES;
+      const row = (Math.floor(cell / LANES) - game.exitRow + RING_ROWS) % RING_ROWS;
+      const spot = this.ringSpot(row - ringPhase, lane);
+      if (entering.has(cell)) {
+        const from = this.roadSpot(1, LANES - 1 - lane);
+        spot.x = mix(from.x, spot.x, ringPhase);
+        spot.y = mix(from.y, spot.y, ringPhase);
+      }
+      crowd.push({ color, ...spot });
+    });
+    const firstRow = Math.floor(game.head / LANES);
+    const last = Math.min(game.queue.length, (firstRow + ROAD_ROWS) * LANES);
+    for (let i = game.head; i < last; i++) {
+      const spot = this.roadSpot(Math.floor(i / LANES) - firstRow + 1 + roadOffset, LANES - 1 - (i % LANES));
+      if (spot) crowd.push({ color: game.queue[i], ...spot });
     }
-    visible.sort((a, b) => a.y - b.y);
-    for (const p of visible) this.drawPerson(p.color, p.x, p.y);
-    const { x, y, w, h } = this.station;
-    const station = this.sprite('station', w + 20, h + 24, (ctx) => paintStation(ctx, { x: -w / 2, y: -h / 2, w, h }));
-    this.drawSprite(station, x + w / 2, y + h / 2);
+    crowd.sort((a, b) => a.y - b.y);
+    for (const p of crowd) this.drawPerson(p.color, p.x, p.y);
   }
 
   drawBadge(car, pose, kind) {
@@ -252,8 +296,16 @@ export class Renderer {
     ctx.drawImage(this.background, 0, 0);
     ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
 
-    this.drawQueue(game, scene.queueOffset);
-    for (let i = 0; i < game.slots.length; i++) paintSlot(ctx, this.slotRect(i, game.slots.length));
+    this.drawPassengers(scene);
+    const count = game.slots.length;
+    for (let i = 0; i < Math.max(count, SLOT_COLUMNS); i++) {
+      const { x, y, w, h } = this.slotCenter(i, count);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(-SLOT_TILT);
+      paintSlot(ctx, w, h, i >= count);
+      ctx.restore();
+    }
 
     const look = (id) => ({ type: level.cars[id].type, color: game.colors[id], mystery: !game.revealed[id] });
     const parkedInLot = level.garages.map((garage, i) => ({ y: garage.y, garage, remaining: game.garageRemaining(i) }));
@@ -282,8 +334,8 @@ export class Renderer {
       const pose = this.slotPose(i, game.slots.length);
       this.drawCar(look(id), pose, { cached: true });
       ctx.save();
-      ctx.translate(pose.x, this.slotArea.y + this.slotArea.h - 6);
-      paintSeatCounter(ctx, game.seatsLeft(id));
+      ctx.translate(pose.x + 6, this.slotArea.y + this.slotArea.h + 13);
+      paintSeatCounter(ctx, game.seatsLeft(id), game.colors[id], this.slotCenter(i, count).pitch - 3);
       ctx.restore();
     });
     for (const mover of scene.movers) {

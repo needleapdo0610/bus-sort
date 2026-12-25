@@ -1,6 +1,6 @@
 # 巴士疏運
 
-Tap parked vehicles so they drive out along their arrow, pick up passengers of the same color from the front of the queue, and clear the lot. Levels are generated from the level number, get harder as you go, and never run out. Boosters are unlimited.
+Tap parked vehicles so they drive out along their arrow, park, and pick up passengers of the same color as they pass the exit of a rotating ring. Levels are generated from the level number, get harder as you go, and never run out. Boosters are unlimited.
 
 Plain HTML, Canvas and ES modules. No dependencies and no build step.
 

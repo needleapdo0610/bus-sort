@@ -1,7 +1,7 @@
 import {
   CAR_TYPES, GARAGE_SIZE, carBox, exitCorridor, garageBox, overlaps,
 } from './geometry.js';
-import { Game } from './engine.js';
+import { Game, LANES } from './engine.js';
 import { winRate } from './bots.js';
 import { createRng, mixSeed } from './rng.js';
 
@@ -14,10 +14,10 @@ const GAP = 0.8;
 const CANDIDATES = 16;
 
 const TIER_TUNING = [
-  { windows: [1, 2, 2], runs: [6, 12] },
-  { windows: [2, 3], runs: [4, 10] },
-  { windows: [3, 4], runs: [3, 8] },
-  { windows: [3, 4], runs: [2, 6] },
+  { runs: [3, 6], spread: 8 },
+  { runs: [2, 6], spread: 20 },
+  { runs: [2, 5], spread: 32 },
+  { runs: [2, 4], spread: 44 },
 ];
 
 const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
@@ -31,11 +31,11 @@ function baseCarCount(level) {
 }
 
 function colorCount(level) {
-  if (level <= 2) return 3;
-  if (level <= 8) return 4;
-  if (level <= 22) return 5;
-  if (level <= 45) return 6;
-  if (level <= 80) return 7;
+  if (level === 1) return 3;
+  if (level <= 4) return 4;
+  if (level <= 9) return 5;
+  if (level <= 19) return 6;
+  if (level <= 35) return 7;
   return 8;
 }
 
@@ -57,7 +57,7 @@ export function levelSpec(level) {
     tier,
     cars: Math.min(50, Math.max(6, cars)),
     colors: colorCount(level),
-    target: [lerp(1, 0.75, progress), lerp(0.8, 0.45, progress), lerp(0.5, 0.2, progress), lerp(0.3, 0.05, progress)][tier],
+    target: [lerp(1, 0.65, progress), lerp(0.85, 0.42, progress), lerp(0.6, 0.25, progress), lerp(0.45, 0.12, progress)][tier],
     mystery: has('mystery') ? { chance: introduces('mystery') ? 1 : 0.5, share: 0.12 + 0.15 * progress } : null,
     garage: has('garage') ? { chance: introduces('garage') ? 1 : 0.5, max: level < 40 ? 1 : 2 } : null,
     lock: has('lock') ? { chance: introduces('lock') ? 1 : 0.5, max: level < 50 ? 1 : 3 } : null,
@@ -272,29 +272,23 @@ function addLocks(rng, spec, cars) {
   }
 }
 
-function buildQueue(rng, cars, windowSize, [minRun, maxRun]) {
-  const queue = [];
-  const open = [];
-  let next = 0;
-  while (next < cars.length || open.length) {
-    while (open.length < windowSize && next < cars.length) {
-      open.push({ color: cars[next].color, left: CAR_TYPES[cars[next].type].capacity });
-      next++;
+function buildQueue(rng, cars, { runs: [minRun, maxRun], spread }) {
+  const groups = cars.flatMap((car, order) => {
+    const split = [];
+    for (let left = CAR_TYPES[car.type].capacity; left > 0; ) {
+      const size = Math.min(left, rng.int(minRun, maxRun) * LANES);
+      split.push({ color: car.color, size, turn: order + (rng.next() - 0.5) * spread });
+      left -= size;
     }
-    const color = rng.pick(open).color;
-    const target = open.find((car) => car.color === color);
-    const run = Math.min(target.left, rng.int(minRun, maxRun));
-    for (let i = 0; i < run; i++) queue.push(color);
-    target.left -= run;
-    if (target.left === 0) open.splice(open.indexOf(target), 1);
-  }
-  return queue;
+    return split;
+  });
+  groups.sort((a, b) => a.turn - b.turn);
+  return groups.flatMap(({ color, size }) => Array(size).fill(color));
 }
 
 export function replaySolution(level) {
   const game = new Game(level);
   for (const id of level.solution) {
-    if (game.parked.length >= level.window) return false;
     if (!game.dispatch(id).ok) return false;
     game.arrive(id);
     game.boardAll();
@@ -317,19 +311,20 @@ function buildCandidate(spec, rng) {
   addLocks(rng, spec, cars);
 
   const tuning = TIER_TUNING[spec.tier];
-  const window = rng.pick(tuning.windows);
   const level = {
     number: spec.level,
     tier: spec.tier,
-    window,
     cars,
     garages: garages.map(({ x, y, angle }, index) => ({
       x, y, angle, cars: cars.flatMap((car, id) => (car.garage === index ? [id] : [])),
     })),
-    queue: buildQueue(rng, cars, window, tuning.runs),
     solution: cars.map((_, id) => id),
   };
-  return replaySolution(level) ? level : null;
+  for (let spread = tuning.spread; spread >= 1; spread *= 0.8) {
+    level.queue = buildQueue(rng, cars, { ...tuning, spread });
+    if (replaySolution(level)) return level;
+  }
+  return null;
 }
 
 export function measureDifficulty(level, rng) {
@@ -348,7 +343,7 @@ export function generateLevel(number) {
     if (!level) continue;
     accepted++;
     level.measured = measureDifficulty(level, rng);
-    const gap = Math.abs(level.measured.greedy - spec.target);
+    const gap = Math.abs((level.measured.greedy + level.measured.random) / 2 - spec.target);
     if (gap < bestGap) {
       bestGap = gap;
       best = level;

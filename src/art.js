@@ -1,13 +1,13 @@
 import { CAR_TYPES, GARAGE_SIZE } from './geometry.js';
 
 export const PALETTE = [
-  { light: '#ff8f8a', top: '#f2474f', side: '#b8232f', dark: '#7d1120' },
-  { light: '#7fb8ff', top: '#2f7df0', side: '#1a50b4', dark: '#0f3179' },
-  { light: '#ffe88a', top: '#ffc91f', side: '#d08f00', dark: '#8a5c00' },
-  { light: '#86e5a4', top: '#2dba63', side: '#178044', dark: '#0b5129' },
-  { light: '#c9a0ff', top: '#9450ec', side: '#6229ae', dark: '#3f1579' },
-  { light: '#ffbd7a', top: '#ff861c', side: '#c25600', dark: '#823700' },
-  { light: '#ffc0e2', top: '#ff79bf', side: '#cf3f8d', dark: '#8d215c' },
+  { light: '#ff8d88', top: '#f03e48', side: '#b51f30', dark: '#7d1120' },
+  { light: '#7db9ff', top: '#2c80f5', side: '#1853bd', dark: '#0f3179' },
+  { light: '#fff08f', top: '#ffd11f', side: '#d29500', dark: '#8a5c00' },
+  { light: '#a6f77d', top: '#58dc31', side: '#2f9d15', dark: '#1b5f0b' },
+  { light: '#d58bff', top: '#ab3cf7', side: '#7a1fc0', dark: '#4d0f80' },
+  { light: '#ffb67c', top: '#f8812b', side: '#c25510', dark: '#823700' },
+  { light: '#ffaeea', top: '#f56bcf', side: '#c23c9d', dark: '#85206a' },
   { light: '#94f2f2', top: '#1cc7d3', side: '#0b8791', dark: '#04575f' },
 ];
 const MYSTERY = { light: '#b9c1d0', top: '#838ca0', side: '#535b6e', dark: '#333a4a' };
@@ -44,118 +44,102 @@ function screenGradient(ctx, heading, reach, ...colors) {
   return gradient(ctx, x, y, -x, -y, ...colors);
 }
 
-const SHAPES = {
-  s: { corner: 0.34, windshield: 0.2, rear: 0.36, windows: 1 },
-  m: { corner: 0.24, windshield: 0.38, rear: 0.43, windows: 3 },
-  l: { corner: 0.17, windshield: 0.44, rear: 0.465, windows: 6 },
-};
+const HATCHES = { s: [], m: [-0.32], l: [-0.39, -0.2] };
+
+function traceBody(ctx, L, W) {
+  const half = W * 0.45;
+  const ear = L / 2 - W * 0.42;
+  const r = W * 0.2;
+  ctx.beginPath();
+  ctx.moveTo(-L / 2 + r, -half);
+  ctx.lineTo(ear - W * 0.24, -half);
+  ctx.quadraticCurveTo(ear - W * 0.16, -W * 0.53, ear, -W * 0.53);
+  ctx.quadraticCurveTo(ear + W * 0.12, -W * 0.52, ear + W * 0.16, -half);
+  ctx.quadraticCurveTo(L / 2, -W * 0.44, L / 2, -W * 0.2);
+  ctx.lineTo(L / 2, W * 0.2);
+  ctx.quadraticCurveTo(L / 2, W * 0.44, ear + W * 0.16, half);
+  ctx.quadraticCurveTo(ear + W * 0.12, W * 0.52, ear, W * 0.53);
+  ctx.quadraticCurveTo(ear - W * 0.16, W * 0.53, ear - W * 0.24, half);
+  ctx.lineTo(-L / 2 + r, half);
+  ctx.quadraticCurveTo(-L / 2, half, -L / 2, half - r);
+  ctx.lineTo(-L / 2, -half + r);
+  ctx.quadraticCurveTo(-L / 2, -half, -L / 2 + r, -half);
+  ctx.closePath();
+}
 
 export function paintCar(ctx, { type, color, mystery, heading, scale }) {
   const paint = mystery ? MYSTERY : PALETTE[color];
-  const spec = CAR_TYPES[type];
-  const shape = SHAPES[type];
-  const L = spec.length * scale;
-  const W = spec.width * scale;
-  const corner = W * shape.corner;
-  const depth = Math.max(3, scale * { s: 1.2, m: 1.6, l: 2 }[type]);
-  const at = (offset, draw) => {
+  const L = CAR_TYPES[type].length * scale;
+  const W = CAR_TYPES[type].width * scale;
+  const depth = Math.max(4, scale * 2);
+  const at = (dx, dy, draw) => {
     ctx.save();
-    ctx.translate(0, offset);
+    ctx.translate(dx, dy);
     ctx.rotate(heading);
     draw();
     ctx.restore();
   };
-
-  at(depth * 0.5 + 2, () => fillRound(ctx, -L / 2 - 1, -W / 2 - 1, L + 2, W + 2, corner + 1, 'rgba(25,30,55,.26)'));
-  at(depth * 0.5, () => {
-    const axles = type === 'l' ? [-0.34, -0.2, 0.32] : [-0.3, 0.3];
-    for (const axle of axles) fillRound(ctx, axle * L - W * 0.15, -W / 2 - scale * 0.25, W * 0.3, W + scale * 0.5, W * 0.08, '#20263a');
-  });
-  for (let step = depth * 0.4; step > -depth * 0.5; step -= 0.7) {
-    const height = 0.5 - step / depth;
-    const glass = type !== 's' && height > 0.42 && height < 0.78;
-    at(step, () => fillRound(ctx, -L / 2, -W / 2, L, W, corner, glass ? '#31456d' : height < 0.2 ? paint.dark : paint.side));
-  }
-
-  at(-depth * 0.5, () => {
-    fillRound(ctx, -L / 2, -W / 2, L, W, corner, screenGradient(ctx, heading, W * 0.8, paint.light, paint.top, paint.top));
-    roundRect(ctx, -L / 2 + 0.6, -W / 2 + 0.6, L - 1.2, W - 1.2, corner - 0.6);
-    ctx.strokeStyle = screenGradient(ctx, heading, W * 0.7, 'rgba(255,255,255,.85)', 'rgba(255,255,255,.08)', 'rgba(0,0,0,.12)');
-    ctx.lineWidth = Math.max(0.8, scale * 0.22);
-    ctx.stroke();
-
-    const glass = screenGradient(ctx, heading, W * 0.6, '#a8dcff', '#4c7fb4', '#2c4a7c');
-    const front = shape.windshield * L;
-    const pane = W * { s: 0.24, m: 0.19, l: 0.15 }[type];
-    ctx.beginPath();
-    ctx.moveTo(front - pane, -W * 0.33);
-    ctx.quadraticCurveTo(front + pane * 0.1, -W * 0.42, front, -W * 0.4);
-    ctx.quadraticCurveTo(front + pane * 0.55, 0, front, W * 0.4);
-    ctx.quadraticCurveTo(front + pane * 0.1, W * 0.42, front - pane, W * 0.33);
-    ctx.closePath();
-    ctx.fillStyle = glass;
+  const body = (fill) => {
+    traceBody(ctx, L, W);
+    ctx.fillStyle = fill;
     ctx.fill();
-    fillRound(ctx, -shape.rear * L, -W * 0.33, W * 0.11, W * 0.66, W * 0.05, glass);
+  };
 
-    for (const side of [-1, 1]) {
-      fillRound(ctx, L / 2 - W * 0.12, side * W * 0.31 - W * 0.09, W * 0.1, W * 0.18, W * 0.05, '#fffbd6');
-      fillRound(ctx, -L / 2 + W * 0.02, side * W * 0.33 - W * 0.08, W * 0.07, W * 0.16, W * 0.03, '#ff5b52');
-      fillRound(ctx, front - pane * 0.5, side * W * 0.56 - W * 0.05, W * 0.14, W * 0.1, W * 0.04, paint.dark);
-    }
+  at(-scale * 0.7, depth * 0.5 + 1.5, () => body('rgba(70,75,130,.28)'));
+  for (let step = depth * 0.5; step > -depth * 0.5; step -= 0.7) {
+    const height = 0.5 - step / depth;
+    at(0, step, () => body(height < 0.14 ? paint.dark : paint.side));
+  }
+  at(0, -depth * 0.5, () => {
+    body(screenGradient(ctx, heading, W * 0.75, paint.light, paint.top, paint.top));
+    ctx.save();
+    ctx.clip();
+    ctx.strokeStyle = screenGradient(ctx, heading, W * 0.6, 'rgba(255,255,255,.75)', 'rgba(255,255,255,.1)', 'rgba(0,0,0,.14)');
+    ctx.lineWidth = Math.max(1.6, scale * 0.55);
+    ctx.stroke();
+    ctx.restore();
 
-    if (type === 's') {
-      fillRound(ctx, -L * 0.31, -W * 0.36, L * 0.44, W * 0.72, W * 0.2, screenGradient(ctx, heading, W * 0.5, paint.light, paint.top));
-    } else {
-      const from = -shape.rear * L + W * 0.17;
-      const span = front - pane - W * 0.06 - from;
-      const slot = span / shape.windows;
-      for (let i = 0; i < shape.windows; i++) {
-        for (const side of [-1, 1]) {
-          fillRound(ctx, from + slot * i + slot * 0.1, side * W * 0.43 - W * 0.045, slot * 0.8, W * 0.09, W * 0.03, '#35507f');
-        }
-      }
-      fillRound(ctx, from, -W * 0.34, span, W * 0.68, W * 0.13, screenGradient(ctx, heading, W * 0.5, paint.light, paint.top));
-    }
-    if (type === 'l') {
-      ctx.fillStyle = 'rgba(255,255,255,.9)';
-      for (const side of [-1, 1]) ctx.fillRect(-L * 0.42, side * W * 0.29 - W * 0.018, L * 0.8, W * 0.036);
-      fillRound(ctx, L * 0.25, -W * 0.18, W * 0.28, W * 0.36, W * 0.06, paint.side);
-      for (let i = 0; i < 3; i++) fillRound(ctx, L * 0.25 + W * (0.05 + i * 0.075), -W * 0.13, W * 0.035, W * 0.26, 1, paint.light);
-    }
-    if (type === 'm') {
-      ctx.strokeStyle = 'rgba(255,255,255,.8)';
-      ctx.lineWidth = Math.max(0.8, W * 0.035);
-      for (const side of [-1, 1]) {
-        ctx.beginPath();
-        ctx.moveTo(-L * 0.36, side * W * 0.27);
-        ctx.lineTo(L * 0.2, side * W * 0.27);
-        ctx.stroke();
-      }
-    }
+    const seam = L / 2 - W * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(seam, -W * 0.36);
+    ctx.quadraticCurveTo(seam + W * 0.16, 0, seam, W * 0.36);
+    ctx.lineTo(L / 2 - W * 0.17, W * 0.29);
+    ctx.quadraticCurveTo(L / 2 - W * 0.05, 0, L / 2 - W * 0.17, -W * 0.29);
+    ctx.closePath();
+    ctx.fillStyle = paint.side;
+    ctx.globalAlpha = 0.32;
+    ctx.fill();
+    ctx.globalAlpha = 1;
 
-    const shift = mystery ? L * 0.1 : L * { s: 0, m: 0.02, l: -0.04 }[type];
-    const reach = mystery ? L * 0.13 : L * { s: 0.21, m: 0.2, l: 0.19 }[type];
-    paintArrow(ctx, shift, W * 0.27, reach, paint.dark);
-    if (mystery) paintQuestionMark(ctx, -L * 0.25, heading, W * 0.5, paint.dark);
+    for (const place of mystery ? [] : HATCHES[type]) {
+      const size = W * 0.4;
+      fillRound(ctx, place * L - size / 2, -size / 2, size, size, size * 0.2, paint.side);
+      fillRound(ctx, place * L - size / 2 + 1, -size / 2 + 1, size - 2, size - 2, size * 0.16, paint.top);
+    }
+    const reach = L * { s: 0.23, m: 0.19, l: 0.16 }[type];
+    paintArrow(ctx, mystery ? L * 0.08 : L * { s: -0.09, m: 0.02, l: 0.08 }[type], W * 0.2, reach, paint.dark);
+    if (mystery) paintQuestionMark(ctx, -L * 0.29, heading, W * 0.55, paint.dark);
   });
 }
 
 function paintArrow(ctx, x, half, reach, outline) {
+  const neck = x + reach - half * 1.45;
+  const shaft = half * 0.36;
   ctx.beginPath();
-  ctx.moveTo(x - reach, 0);
+  ctx.moveTo(x - reach, -shaft);
+  ctx.lineTo(neck, -shaft);
+  ctx.lineTo(neck, -half);
   ctx.lineTo(x + reach, 0);
-  ctx.moveTo(x + reach - half * 0.75, -half * 0.78);
-  ctx.lineTo(x + reach, 0);
-  ctx.lineTo(x + reach - half * 0.75, half * 0.78);
-  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.lineTo(neck, half);
+  ctx.lineTo(neck, shaft);
+  ctx.lineTo(x - reach, shaft);
+  ctx.closePath();
+  ctx.lineJoin = 'round';
   ctx.strokeStyle = outline;
-  ctx.globalAlpha *= 0.55;
-  ctx.lineWidth = half * 0.95;
+  ctx.lineWidth = Math.max(2, half * 0.5);
   ctx.stroke();
-  ctx.globalAlpha /= 0.55;
-  ctx.strokeStyle = '#fff';
-  ctx.lineWidth = half * 0.52;
-  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.fill();
 }
 
 function paintQuestionMark(ctx, x, heading, size, outline) {
@@ -174,59 +158,33 @@ function paintQuestionMark(ctx, x, heading, size, outline) {
   ctx.restore();
 }
 
-export const PERSON_SIZE = { width: 24, height: 34 };
+export const PERSON_SIZE = { width: 24, height: 32 };
 
 export function paintPerson(ctx, color) {
   const paint = PALETTE[color];
-  const shade = gradient(ctx, -6, 0, 6, 0, paint.light, paint.top, paint.side);
   ctx.beginPath();
-  ctx.ellipse(0.5, 13.4, 6.8, 2.4, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(40,50,40,.28)';
+  ctx.ellipse(-0.5, 12.2, 8, 2.8, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(40,40,70,.3)';
   ctx.fill();
 
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  const limbs = (width, style) => {
-    ctx.beginPath();
-    ctx.moveTo(-2.3, 5);
-    ctx.lineTo(-2.7, 11.6);
-    ctx.moveTo(2.3, 5);
-    ctx.lineTo(2.7, 11.6);
-    ctx.moveTo(-3.8, -2);
-    ctx.quadraticCurveTo(-7, 1, -6.6, 5);
-    ctx.moveTo(3.8, -2);
-    ctx.quadraticCurveTo(7, 1, 6.6, 5);
-    ctx.lineWidth = width;
-    ctx.strokeStyle = style;
-    ctx.stroke();
-  };
-  const torso = () => {
-    ctx.beginPath();
-    ctx.moveTo(-3.2, -4);
-    ctx.quadraticCurveTo(-5.8, -3.4, -5.2, 0);
-    ctx.lineTo(-4.3, 6.4);
-    ctx.quadraticCurveTo(0, 8.4, 4.3, 6.4);
-    ctx.lineTo(5.2, 0);
-    ctx.quadraticCurveTo(5.8, -3.4, 3.2, -4);
-    ctx.closePath();
-  };
-  limbs(4.6, paint.side);
-  torso();
-  ctx.lineWidth = 1.4;
-  ctx.strokeStyle = paint.side;
-  ctx.stroke();
-  limbs(3.4, paint.top);
-  torso();
-  ctx.fillStyle = shade;
-  ctx.fill();
+  for (const side of [-1, 1]) fillRound(ctx, side * 3 - 2.6, 6, 5.2, 7, 2.6, paint.side);
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.translate(side * 5.6, -0.5);
+    ctx.rotate(side * -0.35);
+    fillRound(ctx, -2.2, 0, 4.4, 8, 2.2, gradient(ctx, 0, 0, 0, 8, paint.top, paint.side));
+    ctx.restore();
+  }
+  fillRound(ctx, -6.2, -3, 12.4, 13, 5.6, paint.side);
+  fillRound(ctx, -5.8, -3, 11.6, 12.2, 5.4, gradient(ctx, -4, -3, 3, 9, paint.light, paint.top, paint.top));
 
-  const head = ctx.createRadialGradient(-2, -11, 0.5, 0, -9, 6.2);
+  const head = ctx.createRadialGradient(-2.2, -9.6, 0.6, -0.4, -7, 7.6);
   head.addColorStop(0, '#fff');
-  head.addColorStop(0.28, paint.light);
-  head.addColorStop(0.72, paint.top);
+  head.addColorStop(0.2, paint.light);
+  head.addColorStop(0.62, paint.top);
   head.addColorStop(1, paint.side);
-  fillCircle(ctx, 0, -9, 6, paint.side);
-  fillCircle(ctx, 0, -9, 5.5, head);
+  fillCircle(ctx, 0, -7, 7.2, paint.side);
+  fillCircle(ctx, 0, -7.1, 6.8, head);
 }
 
 export function paintBadge(ctx, kind, pair, r) {
@@ -327,156 +285,135 @@ export function paintHelicopter(ctx, time) {
   ctx.restore();
 }
 
-function paintTree(ctx, x, y, r) {
+const ROAD = '#8b8a9e';
+const EDGE = '#fdfcff';
+
+function paintBush(ctx, x, y, r) {
+  const blobs = [[-1.1, 0.1, 0.55], [-0.5, -0.2, 0.62], [0.2, -0.28, 0.66], [0.8, -0.05, 0.58], [1.25, 0.2, 0.42], [0, 0.25, 0.6]];
   ctx.beginPath();
-  ctx.ellipse(x + r * 0.15, y + r * 0.95, r * 0.95, r * 0.32, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(35,85,45,.28)';
+  ctx.ellipse(x, y + r * 0.62, r * 1.7, r * 0.34, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(60,110,20,.3)';
   ctx.fill();
-  fillRound(ctx, x - r * 0.13, y + r * 0.3, r * 0.26, r * 0.7, 2, '#8a5a38');
-  const blobs = [[-0.5, 0.15, 0.55], [0.5, 0.15, 0.55], [0, 0.25, 0.6], [0, -0.35, 0.68]];
-  for (const [dx, dy, s] of blobs) fillCircle(ctx, x + dx * r, y + dy * r + 2, s * r, '#2f8f4e');
-  for (const [dx, dy, s] of blobs) fillCircle(ctx, x + dx * r, y + dy * r, s * r * 0.95, '#48b563');
-  fillCircle(ctx, x - r * 0.2, y - r * 0.5, r * 0.36, '#77d483');
+  for (const [dx, dy, s] of blobs) fillCircle(ctx, x + dx * r, y + dy * r + 2, s * r, '#4c9a1c');
+  for (const [dx, dy, s] of blobs) fillCircle(ctx, x + dx * r, y + dy * r, s * r * 0.94, '#6cc02b');
+  [[-1, 0], [-0.35, -0.35], [0.3, 0.1], [0.75, -0.3], [1.15, 0.2]].forEach(([dx, dy], i) => {
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2;
+      fillCircle(ctx, x + dx * r + Math.cos(a) * 2, y + dy * r + Math.sin(a) * 2, 1.7, i % 2 ? '#ffc4b8' : '#fff');
+    }
+    fillCircle(ctx, x + dx * r, y + dy * r, 1.2, '#ffc93d');
+  });
 }
 
-function paintFlower(ctx, x, y, color) {
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2;
-    fillCircle(ctx, x + Math.cos(a) * 2, y + Math.sin(a) * 2, 1.5, color);
-  }
-  fillCircle(ctx, x, y, 1.3, '#ffd23f');
-}
-
-export function paintLawn(ctx, width, height, top) {
-  ctx.fillStyle = gradient(ctx, 0, 0, 0, height, '#b9eb8b', '#8fd36b');
-  ctx.fillRect(0, 0, width, height);
-  ctx.save();
+function traceYard(ctx, width, top, bottom) {
   ctx.beginPath();
-  ctx.rect(0, 0, width, height);
-  ctx.clip();
-  ctx.fillStyle = 'rgba(255,255,255,.13)';
-  for (let x = -height; x < width; x += 56) {
-    ctx.beginPath();
-    ctx.moveTo(x, height);
-    ctx.lineTo(x + height, 0);
-    ctx.lineTo(x + height + 28, 0);
-    ctx.lineTo(x + 28, height);
-    ctx.fill();
-  }
-  ctx.restore();
-  const petals = ['#ffffff', '#ff9ccb', '#fff0a3'];
-  [[0.56, 0.12], [0.68, 0.08], [0.8, 0.14], [0.95, 0.5], [0.06, 0.93], [0.22, 0.9], [0.36, 0.95], [0.93, 0.95]].forEach(
-    ([fx, fy], i) => paintFlower(ctx, fx * width, top + fy * (height - top), petals[i % 3]),
-  );
+  ctx.moveTo(-6, bottom);
+  ctx.lineTo(-6, top + 46);
+  ctx.quadraticCurveTo(5, top + 44, 11, top + 31);
+  ctx.lineTo(22, top + 10);
+  ctx.quadraticCurveTo(27, top, 39, top);
+  ctx.lineTo(width - 39, top);
+  ctx.quadraticCurveTo(width - 27, top, width - 22, top + 10);
+  ctx.lineTo(width - 11, top + 31);
+  ctx.quadraticCurveTo(width - 5, top + 44, width + 6, top + 46);
+  ctx.lineTo(width + 6, bottom);
+  ctx.closePath();
 }
 
-export function paintPath(ctx, points) {
-  for (const [color, width, offset] of [['rgba(60,110,50,.3)', 38, 3], ['#d9b98a', 36, 0], ['#fbe8c6', 30, 0]]) {
+export function paintField(ctx, { width, height, ring, road, yardTop, lotTop }) {
+  const grass = gradient(ctx, 0, 0, 0, lotTop, '#b9dc3f', '#a9d233');
+  ctx.fillStyle = grass;
+  ctx.fillRect(0, 0, width, lotTop);
+  for (let i = 0; i < 26; i++) {
+    const x = (i * 83 + 17) % width;
+    const y = (i * 137 + 29) % (yardTop + 20);
+    if (i % 3) fillCircle(ctx, x, y, 1.3, '#f6ffe0');
+    else {
+      ctx.strokeStyle = '#7fb021';
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (const lean of [-3, 0, 3]) {
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + lean, y - 4);
+      }
+      ctx.stroke();
+    }
+  }
+  const { cx, cy, outerX, outerY, innerX, innerY, gate } = ring;
+  const paintAsphalt = (grow, fill) => {
+    ctx.fillStyle = ctx.strokeStyle = fill;
     ctx.beginPath();
-    points.forEach((p) => ctx.lineTo(p.x, p.y + offset));
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
+    ctx.ellipse(cx, cy, outerX + grow, outerY + grow, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(cx - gate - grow, cy + outerY * 0.8, (gate + grow) * 2, yardTop - cy - outerY * 0.8 + 8);
+    ctx.beginPath();
+    road.points.forEach((p) => ctx.lineTo(p.x, p.y));
+    ctx.lineWidth = road.width + grow * 2;
     ctx.lineCap = 'butt';
     ctx.lineJoin = 'round';
     ctx.stroke();
-  }
-  points.forEach((p, i) => i % 5 === 2 && fillRound(ctx, p.x - 5 + (i % 3) * 3, p.y - 9 + (i % 4) * 5, 7, 3.4, 1.7, 'rgba(205,168,115,.4)'));
-}
-
-export function paintStation(ctx, { x, y, w, h }) {
-  const wall = y + h * 0.42;
-  fillRound(ctx, x + 3, y + 8, w + 2, h - 2, 8, 'rgba(40,80,45,.28)');
-  fillRound(ctx, x + 4, wall - 4, w - 8, y + h - wall + 4, 4, gradient(ctx, 0, wall, 0, y + h, '#fff6e2', '#f0dcb8'));
-  ctx.fillStyle = '#c9a775';
-  ctx.fillRect(x + 4, y + h - 5, w - 8, 5);
-
-  const doorWidth = Math.min(36, w * 0.28);
-  const doorX = x + w - doorWidth - 6;
-  fillRound(ctx, doorX, wall + 4, doorWidth, y + h - wall - 4, [8, 0, 0, 0], '#4a3a55');
-  fillRound(ctx, doorX + 4, wall + 9, doorWidth - 4, y + h - wall - 9, [6, 0, 0, 0], '#2f2740');
-  const panes = Math.max(1, Math.floor((doorX - x - 14) / 26));
-  for (let i = 0; i < panes; i++) {
-    const px = x + 13 + i * 26;
-    const ph = Math.max(10, (y + h - wall) * 0.42);
-    fillRound(ctx, px, wall + 9, 20, ph, 3, '#fff');
-    fillRound(ctx, px + 2, wall + 11, 16, ph - 4, 2, gradient(ctx, px, wall, px + 16, wall + ph, '#c9efff', '#74bfe6'));
-  }
-
-  fillRound(ctx, x - 3, y, w + 6, wall - y + 2, [12, 12, 5, 5], '#a8323f');
-  fillRound(ctx, x - 3, y, w + 6, wall - y - 2, [12, 12, 5, 5], gradient(ctx, 0, y, 0, wall, '#ff8078', '#df4550'));
-  const stripe = (w + 6) / 12;
-  for (let i = 0; i < 12; i++) {
-    fillRound(ctx, x - 3 + i * stripe, wall - 5, stripe, 11, [0, 0, stripe / 2, stripe / 2], i % 2 ? '#fff' : '#ff6b69');
-  }
-  const signHeight = Math.min(24, (wall - y) * 0.68);
-  const signWidth = signHeight * 3.4;
-  const sx = x + w / 2 - signWidth / 2;
-  const sy = y + (wall - y - 5 - signHeight) / 2;
-  fillRound(ctx, sx, sy + 2, signWidth, signHeight, signHeight / 2, 'rgba(110,20,35,.4)');
-  fillRound(ctx, sx, sy, signWidth, signHeight, signHeight / 2, '#fffaf0');
-  ctx.fillStyle = '#b32d3c';
-  ctx.font = `900 ${signHeight * 0.62}px ui-rounded, system-ui`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('候車站', sx + signWidth / 2, sy + signHeight * 0.54);
-}
-
-export function paintTrees(ctx, spots) {
-  for (const [x, y, r] of spots) paintTree(ctx, x, y, r);
-}
-
-export function paintRoads(ctx, width, top, bottom, lot) {
-  ctx.fillStyle = gradient(ctx, 0, top, 0, bottom, '#6d7690', '#5a627c');
-  ctx.fillRect(0, top, width, bottom - top);
-  ctx.fillStyle = '#4c536b';
-  ctx.fillRect(0, top, width, 8);
-  for (let x = 0; x < width; x += 22) {
-    fillRound(ctx, x + 0.5, top, 21, 6, 1.5, (x / 22) % 2 ? '#fff' : '#ff7b72');
-  }
-  ctx.strokeStyle = 'rgba(255,230,140,.75)';
-  ctx.lineWidth = 2;
-  ctx.setLineDash([9, 9]);
-  roundRect(ctx, lot.x - 13, lot.y - 13, lot.w + 26, lot.h + 25, 16);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  fillRound(ctx, lot.x - 4, lot.y - 2, lot.w + 8, lot.h + 8, 16, '#444b62');
-  fillRound(ctx, lot.x - 4, lot.y - 4, lot.w + 8, lot.h + 8, 16, '#f6efe2');
-  fillRound(ctx, lot.x, lot.y, lot.w, lot.h, 13, gradient(ctx, 0, lot.y, 0, lot.y + lot.h, '#dfe3ee', '#cbd1e0'));
-  ctx.save();
-  roundRect(ctx, lot.x, lot.y, lot.w, lot.h, 13);
-  ctx.clip();
-  const tile = 28;
-  for (let row = 0; row * tile < lot.h; row++) {
-    for (let col = 0; col * tile < lot.w; col++) {
-      if ((row + col) % 2) continue;
-      ctx.fillStyle = 'rgba(255,255,255,.28)';
-      ctx.fillRect(lot.x + col * tile, lot.y + row * tile, tile, tile);
+    traceYard(ctx, width, yardTop, lotTop);
+    if (grow) {
+      ctx.lineWidth = grow * 2;
+      ctx.stroke();
     }
+    ctx.fill();
+  };
+  ctx.save();
+  ctx.translate(0, 3);
+  paintAsphalt(3.5, 'rgba(95,130,20,.5)');
+  ctx.restore();
+  paintAsphalt(3.5, EDGE);
+  paintAsphalt(0, ROAD);
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, innerX, innerY, 0, 0, Math.PI * 2);
+  ctx.fillStyle = grass;
+  ctx.fill();
+  ctx.strokeStyle = EDGE;
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+  paintBush(ctx, 34, yardTop - 14, 12);
+  paintBush(ctx, width - 34, yardTop - 14, 12);
+
+  ctx.fillStyle = gradient(ctx, 0, lotTop, 0, height, '#efedf6', '#d9d5e2');
+  ctx.fillRect(0, lotTop, width, height - lotTop);
+  ctx.fillStyle = '#77768c';
+  ctx.fillRect(0, lotTop - 3, width, 3);
+  ctx.fillStyle = '#fff6ea';
+  ctx.fillRect(0, lotTop, width, 4);
+  ctx.fillStyle = 'rgba(110,105,140,.25)';
+  ctx.fillRect(0, lotTop + 4, width, 2);
+}
+
+export function paintSlot(ctx, w, h, spare) {
+  ctx.save();
+  roundRect(ctx, -w / 2, -h / 2, w, h, 5);
+  ctx.fillStyle = spare ? 'rgba(75,95,110,.55)' : '#6d7187';
+  ctx.fill();
+  ctx.strokeStyle = spare ? '#86d9a8' : '#fff';
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+  if (spare) {
+    ctx.fillStyle = '#5be43a';
+    const arm = w * 0.24;
+    ctx.fillRect(-arm, -arm * 0.32, arm * 2, arm * 0.64);
+    ctx.fillRect(-arm * 0.32, -arm, arm * 0.64, arm * 2);
   }
   ctx.restore();
 }
 
-export function paintSlot(ctx, r) {
-  fillRound(ctx, r.x, r.y + 2, r.w, r.h, 9, 'rgba(25,30,55,.35)');
-  fillRound(ctx, r.x, r.y, r.w, r.h, 9, '#fff');
-  fillRound(ctx, r.x + 2.5, r.y + 2.5, r.w - 5, r.h - 5, 7, gradient(ctx, 0, r.y, 0, r.y + r.h, '#434b68', '#596280'));
-  const size = Math.min(15, r.w * 0.3);
-  fillRound(ctx, r.x + r.w / 2 - size, r.y + r.h / 2 - size, size * 2, size * 2, size * 0.5, 'rgba(255,255,255,.13)');
-  ctx.fillStyle = 'rgba(255,255,255,.5)';
-  ctx.font = `900 ${size * 1.35}px ui-rounded, system-ui`;
+export function paintSeatCounter(ctx, seats, color, wide) {
+  const w = Math.min(30, wide);
+  fillRound(ctx, -w / 2, -8, w, 18, 5, PALETTE[color].side);
+  fillRound(ctx, -w / 2, -9.5, w, 18, 5, PALETTE[color].top);
+  ctx.font = '900 13px ui-rounded, system-ui';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('P', r.x + r.w / 2, r.y + r.h / 2 + 1);
-}
-
-export function paintSeatCounter(ctx, seats) {
-  ctx.font = '900 14px ui-rounded, system-ui';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const w = Math.max(24, ctx.measureText(String(seats)).width + 12);
-  fillRound(ctx, -w / 2, -9, w, 20, 10, 'rgba(25,30,55,.35)');
-  fillRound(ctx, -w / 2, -10.5, w, 20, 10, '#fff');
-  ctx.fillStyle = INK;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = PALETTE[color].dark;
+  ctx.lineWidth = 3;
+  ctx.strokeText(String(seats), 0, 0);
+  ctx.fillStyle = '#fff';
   ctx.fillText(String(seats), 0, 0);
 }

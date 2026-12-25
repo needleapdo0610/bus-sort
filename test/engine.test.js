@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BASE_SLOTS, Game, MAX_SLOTS, STATUS } from '../src/engine.js';
+import { BASE_SLOTS, Game, LANES, MAX_SLOTS, RING_ROWS, STATUS } from '../src/engine.js';
+import { CAR_TYPES } from '../src/geometry.js';
 import { shuffleCarColors } from '../src/bots.js';
 import { generateLevel } from '../src/generator.js';
 import { createRng } from '../src/rng.js';
 
 const car = (color, extra = {}) => ({ x: 0, y: 0, angle: 0, type: 's', color, blockers: [], ...extra });
 const people = (...runs) => runs.flatMap(([color, n]) => Array(n).fill(color));
+const SEATS = CAR_TYPES.s.capacity;
 const makeLevel = (cars, queue, garages = []) => ({ cars, queue, garages });
 const drive = (game, id, options) => {
   const result = game.dispatch(id, options);
@@ -18,26 +20,59 @@ const drive = (game, id, options) => {
 };
 
 test('blocked car stays until its blocker leaves', () => {
-  const game = new Game(makeLevel([car(0), car(1, { blockers: [0] })], people([0, 4], [1, 4])));
+  const game = new Game(makeLevel([car(0), car(1, { blockers: [0] })], people([0, SEATS], [1, SEATS])));
   assert.equal(drive(game, 1).reason, 'blocked');
   assert.ok(drive(game, 0).ok);
   assert.ok(drive(game, 1).ok);
   assert.ok(game.isWon());
 });
 
-test('only the front of the queue boards and the first arrival fills first', () => {
-  const game = new Game(makeLevel([car(0), car(0), car(1)], people([0, 5], [1, 4], [0, 3])));
+test('the first arrival of a color fills first, wherever its passengers are on the ring', () => {
+  const game = new Game(makeLevel([car(0), car(0), car(1)], people([1, SEATS], [0, SEATS * 2])));
   game.dispatch(0); game.dispatch(1);
-  game.arrive(1); game.arrive(0);
+  game.arrive(1);
   game.boardAll();
   assert.equal(game.status[1], STATUS.GONE);
-  assert.equal(game.filled[0], 1);
+  assert.equal(game.waiting(), SEATS * 2);
+  game.arrive(0);
+  game.boardAll();
   drive(game, 2);
   assert.ok(game.isWon());
 });
 
+test('a passenger beyond a full ring cannot board', () => {
+  const crowd = RING_ROWS * LANES;
+  const game = new Game(makeLevel([...Array(crowd / SEATS).fill(1), 0].map((c) => car(c)), people([1, crowd], [0, SEATS])));
+  drive(game, crowd / SEATS);
+  assert.equal(game.waiting(), crowd + SEATS);
+  drive(game, 0);
+  assert.equal(game.waiting(), crowd - SEATS);
+});
+
+test('turning the ring row by row ends in the same state as boarding at once', () => {
+  for (const n of [3, 24, 60]) {
+    const level = generateLevel(n);
+    const stepped = new Game(level);
+    const instant = new Game(level);
+    for (const id of level.solution) {
+      for (const game of [stepped, instant]) {
+        assert.ok(game.dispatch(id).ok);
+        game.arrive(id);
+      }
+      instant.boardAll();
+      for (let turn = 0; stepped.canBoard() || stepped.canEnter(); turn++) {
+        assert.ok(turn < 2000, `level ${n} ring never settles`);
+        stepped.turnRing();
+      }
+      assert.equal(stepped.waiting(), instant.waiting());
+      assert.deepEqual(stepped.slots, instant.slots);
+    }
+    assert.ok(stepped.isWon());
+  }
+});
+
 test('full slots with nobody to board is stuck, and each remedy unsticks it', () => {
-  const level = makeLevel([...Array(BASE_SLOTS).fill(1), 0].map((c) => car(c)), people([0, 4], [1, 4 * BASE_SLOTS]));
+  const level = makeLevel([...Array(BASE_SLOTS).fill(1), ...Array((RING_ROWS * LANES) / SEATS).fill(0)].map((c) => car(c)), people([0, RING_ROWS * LANES], [1, SEATS * BASE_SLOTS]));
   const stuck = () => {
     const game = new Game(level);
     for (let id = 0; id < BASE_SLOTS; id++) drive(game, id);
@@ -47,13 +82,13 @@ test('full slots with nobody to board is stuck, and each remedy unsticks it', ()
   };
   const withSlot = stuck();
   withSlot.addSlot();
-  drive(withSlot, BASE_SLOTS);
+  for (let id = BASE_SLOTS; id < level.cars.length; id++) drive(withSlot, id);
   assert.ok(withSlot.isWon());
   const sorted = stuck();
   sorted.sortPassengers();
   sorted.boardAll();
   assert.ok(!sorted.isStuck());
-  drive(sorted, BASE_SLOTS);
+  for (let id = BASE_SLOTS; id < level.cars.length; id++) drive(sorted, id);
   assert.ok(sorted.isWon());
 });
 
@@ -62,7 +97,7 @@ test('a new game starts with four slots', () => {
 });
 
 test('mystery color is revealed once unblocked', () => {
-  const game = new Game(makeLevel([car(0), car(1, { mystery: true, blockers: [0] })], people([0, 4], [1, 4])));
+  const game = new Game(makeLevel([car(0), car(1, { mystery: true, blockers: [0] })], people([0, SEATS], [1, SEATS])));
   assert.equal(game.revealed[1], false);
   drive(game, 0);
   assert.equal(game.revealed[1], true);
@@ -70,7 +105,7 @@ test('mystery color is revealed once unblocked', () => {
 
 test('garage releases its cars one at a time', () => {
   const cars = [car(0, { garage: 0 }), car(1, { garage: 0 })];
-  const game = new Game(makeLevel(cars, people([0, 4], [1, 4]), [{ cars: [0, 1] }]));
+  const game = new Game(makeLevel(cars, people([0, SEATS], [1, SEATS]), [{ cars: [0, 1] }]));
   assert.equal(drive(game, 1).reason, 'unavailable');
   assert.equal(game.garageRemaining(0), 1);
   assert.equal(drive(game, 0).emerged, 1);
@@ -78,7 +113,7 @@ test('garage releases its cars one at a time', () => {
 });
 
 test('locked car needs the key car to leave, airlift ignores locks and blockers', () => {
-  const level = makeLevel([car(0, { keyFor: 1 }), car(1, { lockedBy: 0, blockers: [0] })], people([0, 4], [1, 4]));
+  const level = makeLevel([car(0, { keyFor: 1 }), car(1, { lockedBy: 0, blockers: [0] })], people([0, SEATS], [1, SEATS]));
   assert.equal(new Game(level).dispatch(1).reason, 'locked');
   assert.ok(new Game(level).dispatch(1, { airlift: true }).ok);
   const game = new Game(level);
@@ -89,7 +124,7 @@ test('locked car needs the key car to leave, airlift ignores locks and blockers'
 function assertConsistent(game, label) {
   const balance = {};
   game.status.forEach((_, id) => (balance[game.colors[id]] = (balance[game.colors[id]] ?? 0) + game.seatsLeft(id)));
-  game.queue.slice(game.head).forEach((c) => balance[c]--);
+  [...game.queue.slice(game.head), ...game.ring.filter((c) => c >= 0)].forEach((c) => balance[c]--);
   assert.ok(Object.values(balance).every((n) => n === 0), `${label}: passengers do not match seats`);
   const inSlots = game.slots.filter((id) => id >= 0).sort((a, b) => a - b);
   const expected = game.status.flatMap((s, id) => (s === STATUS.TRANSIT || s === STATUS.PARKED ? [id] : []));

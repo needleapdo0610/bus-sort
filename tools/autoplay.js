@@ -6,12 +6,11 @@ export async function autoplay(number) {
   const $ = (id) => document.getElementById(id);
   const mirror = new Renderer(document.createElement('canvas'));
   const relayout = () => {
-    const top = ($('tip').hidden ? $('hud') : $('tip')).getBoundingClientRect().bottom + 4;
+    const top = ($('tip').hidden ? $('hud') : $('tip')).getBoundingClientRect().bottom + 14;
     mirror.layout({ width: innerWidth, height: innerHeight, top, bottom: $('tools').getBoundingClientRect().top }, level);
   };
   relayout();
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const total = level.queue.length;
   const game = new Game(level);
   const tapped = [];
   for (const id of level.solution) {
@@ -22,16 +21,16 @@ export async function autoplay(number) {
     game.arrive(id);
     game.boardAll();
     tapped.push(id);
-    const expected = String(total - game.head);
-    const deadline = performance.now() + 15000;
+    const expected = String(game.waiting());
+    const deadline = performance.now() + 30000;
     while ($('left').textContent !== expected) {
       if (performance.now() > deadline) {
         return { number, failedAfter: tapped, expected, shown: $('left').textContent, toast: $('toast').textContent };
       }
       await wait(20);
     }
-    await wait(700);
+    await wait(60);
   }
-  await wait(1200);
+  await wait(1800);
   return { number, cars: level.cars.length, won: !$('overlay').hidden && $('dialog-title').textContent === '過關！' };
 }

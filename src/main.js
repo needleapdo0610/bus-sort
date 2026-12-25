@@ -1,16 +1,17 @@
-import { BASE_SLOTS, Game, MAX_SLOTS, STATUS } from './engine.js';
+import { BASE_SLOTS, Game, LANES, MAX_SLOTS, STATUS } from './engine.js';
 import { FEATURE_LEVELS, TIERS, generateLevel } from './generator.js';
 import { carBox, freeDistance, garageBox } from './geometry.js';
 import { shuffleCarColors } from './bots.js';
 import { createRng } from './rng.js';
-import { Renderer } from './render.js';
+import { Renderer, SLOT_HEADING } from './render.js';
 import { setSoundEnabled, sounds, unlockAudio } from './audio.js';
 
 const SAVE_KEY = 'bus-sort-save-v1';
-const BOARD_FORMAT = 2;
-const BOARD_INTERVAL = 30;
+const BOARD_FORMAT = 3;
+const ROW_TIME = 140;
 const DRIVE_SPEED = 1.15;
-const WALK_TIME = 230;
+const WALK_TIME = 380;
+const WALK_STAGGER = 35;
 
 const $ = (id) => document.getElementById(id);
 const renderer = new Renderer($('stage'));
@@ -20,7 +21,6 @@ const store = readSave();
 let game = null;
 let scene = null;
 let lastFrame = 0;
-let boardClock = 0;
 let running = false;
 
 function readSave() {
@@ -89,7 +89,7 @@ function begin(nextGame) {
   game = nextGame;
   game.settleTransit();
   scene = {
-    game, time: 0, queueOffset: 0, nudges: new Map(), bumps: [], movers: [], walkers: [], confetti: [],
+    game, time: 0, ringPhase: 0, entering: new Set(), roadOffset: 0, settled: false, nudges: new Map(), bumps: [], movers: [], walkers: [], confetti: [],
     picking: false, hintCar: -1, finished: false, stuckShown: false,
   };
   setPicking(false);
@@ -103,11 +103,11 @@ function begin(nextGame) {
 function introduce() {
   const number = game.level.number;
   $('tip').hidden = true;
-  if (game.head > 0 || game.slots.some((id) => id >= 0)) return;
+  if (game.waiting() < game.queue.length || game.slots.some((id) => id >= 0)) return;
   if (number === 1) {
     scene.hintCar = game.movableCars().find((id) => game.colors[id] === game.queue[0]) ?? game.movableCars()[0];
-    showTip('點車開出去，載走隊伍最前面的同色乘客');
-  } else if (number === 2) showTip(`車格只有 ${BASE_SLOTS} 個，先開出隊伍前面需要的顏色`);
+    showTip('點車開出去，乘客繞到出口就會上同色的車');
+  } else if (number === 2) showTip(`車格只有 ${BASE_SLOTS} 個，先開輪盤上人最多的顏色`);
   else if (number === FEATURE_LEVELS.mystery) showTip('神秘車：前方清空後才會露出顏色');
   else if (number === FEATURE_LEVELS.garage) showTip('車庫：門口的車開走，就會再開出下一台');
   else if (number === FEATURE_LEVELS.lock) showTip('上鎖的車：先開走帶同色鑰匙的車才能解鎖');
@@ -124,11 +124,12 @@ const sideways = matchMedia('(orientation: landscape) and (max-height: 520px)');
 function layout() {
   if (!game || sideways.matches) return;
   const tip = $('tip');
-  const top = (tip.hidden ? $('hud') : tip).getBoundingClientRect().bottom + 4;
+  const top = (tip.hidden ? $('hud') : tip).getBoundingClientRect().bottom + 14;
   renderer.layout(
     { width: innerWidth, height: innerHeight, top, bottom: $('tools').getBoundingClientRect().top },
     game.level,
   );
+  $('count').style.transform = `translate(${renderer.ring.cx}px, ${renderer.ring.cy}px) translate(-50%, -50%)`;
   wake();
 }
 
@@ -137,7 +138,7 @@ function updateHud() {
   const tier = $('tier');
   tier.textContent = TIERS[game.level.tier];
   tier.dataset.tier = game.level.tier;
-  $('left').textContent = game.queue.length - game.head;
+  $('left').textContent = game.waiting();
   $('add-slot').disabled = game.slots.length >= MAX_SLOTS;
 }
 
@@ -180,6 +181,7 @@ function tapCar(id) {
   setPicking(false);
   scene.hintCar = -1;
   scene.stuckShown = false;
+  scene.settled = false;
   scene.nudges.delete(id);
   scene.bumps = scene.bumps.filter((b) => b.id !== id);
   const points = airlift
@@ -243,6 +245,7 @@ const tools = {
 function finishTool() {
   setPicking(false);
   scene.stuckShown = false;
+  scene.settled = false;
   scene.hintCar = -1;
   sounds.tool();
   updateHud();
@@ -256,7 +259,7 @@ function advanceMover(mover, dt) {
     const target = renderer.slotPose(mover.slot, game.slots.length);
     const last = mover.points.length - 1;
     mover.points[last] = target;
-    if (!mover.airlift) mover.points[last - 1] = { ...mover.points[last - 1], x: target.x };
+    if (!mover.airlift) mover.points[last - 1] = renderer.approach(target);
   }
   const progress = Math.min(1, mover.travelled / mover.total);
   let left = progress * mover.total;
@@ -267,7 +270,8 @@ function advanceMover(mover, dt) {
   const t = mover.lengths[index] ? Math.min(1, left / mover.lengths[index]) : 1;
   mover.pose.x = a.x + (b.x - a.x) * t;
   mover.pose.y = a.y + (b.y - a.y) * t;
-  const wanted = mover.airlift ? -Math.PI / 2 : Math.atan2(b.y - a.y, b.x - a.x);
+  const reversing = !mover.arriving && index === 0;
+  const wanted = mover.airlift || reversing ? SLOT_HEADING : Math.atan2(b.y - a.y, b.x - a.x);
   const turn = Math.atan2(Math.sin(wanted - mover.pose.heading), Math.cos(wanted - mover.pose.heading));
   if (mover.lengths[index] > 0.5) mover.pose.heading += turn * Math.min(1, dt / (mover.airlift ? 140 : 45));
   if (mover.arriving) {
@@ -279,31 +283,42 @@ function advanceMover(mover, dt) {
 
 function departCar(id, slot) {
   const pose = renderer.slotPose(slot, game.slots.length);
-  const lane = renderer.slotArea.y - 11;
-  const points = [pose, { x: pose.x, y: lane }, { x: renderer.width + 60, y: lane }];
+  const back = renderer.approach(pose);
+  const side = pose.x < renderer.width / 2 ? -60 : renderer.width + 60;
+  const points = [pose, back, { x: side, y: back.y }];
   const lengths = points.slice(1).map((p, i) => Math.hypot(p.x - points[i].x, p.y - points[i].y));
-  scene.movers.push({ id, points, lengths, travelled: -WALK_TIME * DRIVE_SPEED, total: lengths[0] + lengths[1], pose: { ...pose } });
+  const wait = WALK_TIME + WALK_STAGGER * LANES;
+  scene.movers.push({ id, points, lengths, travelled: -wait * DRIVE_SPEED, total: lengths[0] + lengths[1], pose: { ...pose } });
 }
 
-function boardPassengers(dt) {
-  boardClock += dt;
-  while (boardClock >= BOARD_INTERVAL) {
-    boardClock -= BOARD_INTERVAL;
-    const boarded = game.boardNext();
-    if (!boarded) {
-      boardClock = 0;
-      return;
-    }
-    const start = renderer.queueHead();
-    scene.walkers.push({ color: boarded.color, start, end: renderer.slotPose(boarded.slot, game.slots.length), t: 0, x: start.x, y: start.y, size: 1 });
-    scene.queueOffset += 1;
-    sounds.board(game.filled[boarded.id] / game.capacity(boarded.id));
-    if (boarded.full) {
-      departCar(boarded.id, boarded.slot);
+function turnRing() {
+  const { boarded, entered } = game.turnRing();
+  scene.entering = new Set(entered);
+  scene.roadOffset += entered.length / LANES;
+  for (const { id, slot, full, color, lane } of boarded) {
+    const start = renderer.ringSpot(0, lane);
+    scene.walkers.push({
+      color, start, end: renderer.slotPose(slot, game.slots.length), t: (-lane * WALK_STAGGER) / WALK_TIME, x: start.x, y: start.y, size: 1,
+    });
+    if (lane % 2 === 0) sounds.board(game.filled[id] / game.capacity(id));
+    if (full) {
+      departCar(id, slot);
       sounds.full();
     }
-    $('left').textContent = game.queue.length - game.head;
   }
+  if (boarded.length) {
+    scene.settled = false;
+    $('left').textContent = game.waiting();
+  }
+}
+
+function advanceRing(dt) {
+  scene.ringPhase += dt / ROW_TIME;
+  while (scene.ringPhase >= 1) {
+    scene.ringPhase -= 1;
+    turnRing();
+  }
+  scene.roadOffset = Math.max(0, scene.roadOffset - dt / ROW_TIME);
 }
 
 function update(dt) {
@@ -314,16 +329,17 @@ function update(dt) {
       return true;
     }
     if (!advanceMover(mover, dt)) return true;
-    if (mover.arriving) game.arrive(mover.id);
+    if (mover.arriving) {
+      game.arrive(mover.id);
+      save();
+    }
     return false;
   });
-  boardPassengers(dt);
-  scene.queueOffset *= Math.exp(-dt / 55);
-  if (scene.queueOffset < 0.02) scene.queueOffset = 0;
+  advanceRing(dt);
 
   scene.walkers = scene.walkers.filter((w) => {
     w.t += dt / WALK_TIME;
-    const t = Math.min(1, w.t);
+    const t = Math.min(1, Math.max(0, w.t));
     w.x = w.start.x + (w.end.x - w.start.x) * t;
     w.y = w.start.y + (w.end.y - w.start.y) * t - Math.sin(t * Math.PI) * 9;
     w.size = 1 - 0.4 * t;
@@ -344,6 +360,10 @@ function update(dt) {
   });
 
   const calm = !scene.movers.length && !scene.walkers.length;
+  if (calm && !scene.settled && !scene.finished && !game.canBoard() && !game.canEnter()) {
+    scene.settled = true;
+    save();
+  }
   if (calm && !scene.finished && game.isWon()) finishLevel();
   else if (calm && !scene.finished && !scene.stuckShown && game.isStuck()) showStuck();
 }
@@ -377,7 +397,7 @@ function showStuck() {
   if (game.slots.length < MAX_SLOTS) actions.push({ label: '加一個車格', primary: true, run: tools['add-slot'] });
   actions.push({ label: '乘客排序', primary: !actions.length, run: tools.sort });
   actions.push({ label: '重玩這關', run: restart }, { label: '先看看場面' });
-  openDialog({ mood: 'stuck', title: '車格塞滿了', body: '最前面的乘客沒有同色車可上', actions });
+  openDialog({ mood: 'stuck', title: '車格塞滿了', body: '輪盤上沒有人能搭現在的車', actions });
 }
 
 const restart = () => startLevel(game.level.number, { restart: true });
@@ -405,7 +425,7 @@ function openMenu() {
 function isBusy() {
   return (
     scene.movers.length || scene.walkers.length || scene.bumps.length || scene.nudges.size || scene.confetti.length ||
-    scene.queueOffset || scene.picking || scene.hintCar >= 0 || game.boardingCar() >= 0
+    scene.picking || scene.hintCar >= 0 || game.waiting() > 0
   );
 }
 
@@ -437,6 +457,7 @@ $('stage').addEventListener('pointerdown', (event) => {
   if (!scene || scene.finished) return;
   const id = renderer.carAt(game, event.clientX, event.clientY);
   if (id >= 0) tapCar(id);
+  else if (renderer.spareSlotAt(game, event.clientX, event.clientY)) tools['add-slot']();
   else if (scene.picking) setPicking(false);
 });
 for (const [id, run] of Object.entries(tools)) {
@@ -448,6 +469,11 @@ for (const [id, run] of Object.entries(tools)) {
 $('menu').addEventListener('click', () => {
   unlockAudio();
   if (!scene.finished) openMenu();
+});
+$('restart').addEventListener('click', () => {
+  unlockAudio();
+  if (scene.finished) return;
+  openDialog({ title: '重玩這關？', body: '這關會從頭開始', actions: [{ label: '重玩', primary: true, run: restart }, { label: '繼續玩' }] });
 });
 addEventListener('resize', layout);
 document.addEventListener('visibilitychange', () => {

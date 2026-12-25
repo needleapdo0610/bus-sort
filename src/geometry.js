@@ -1,7 +1,7 @@
 export const CAR_TYPES = {
-  s: { capacity: 4, length: 10, width: 6.2 },
-  m: { capacity: 12, length: 14.5, width: 7.2 },
-  l: { capacity: 24, length: 21, width: 8.4 },
+  s: { capacity: 12, length: 10, width: 6.2 },
+  m: { capacity: 24, length: 14.5, width: 7.2 },
+  l: { capacity: 40, length: 21, width: 8.4 },
 };
 export const GARAGE_SIZE = 10;
 
