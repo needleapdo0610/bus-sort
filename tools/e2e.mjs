@@ -166,6 +166,8 @@ async function stuckAndBoosters() {
   const after = await look();
   check(after.left < beforeSort && after.slots.every((id) => id < 0), 'sorted passengers did not empty the slots');
   await page.shot('after-sort');
+  const shownProgress = await page.evaluate(`Number(document.getElementById('progress').style.transform.match(/[\\d.]+/)[0])`);
+  check(Math.abs(shownProgress - (1 - after.left / start.left)) < 0.001, `progress bar shows ${shownProgress} after sorting`);
 
   await page.go('./');
   await page.evaluate(HELPERS);

@@ -162,7 +162,7 @@ function updateHud() {
 function showWaiting() {
   const left = game.waiting();
   $('left').textContent = left;
-  $('progress').style.transform = `scaleX(${1 - left / game.queue.length})`;
+  $('progress').style.transform = `scaleX(${1 - left / game.level.queue.length})`;
 }
 
 function replay(element, name) {
@@ -510,7 +510,7 @@ function showWin({ number, boosters, bestCombo }) {
     star.style.setProperty('--delay', `${STAR_DELAYS[i]}s`);
     if (i < stars) sounds.star(i, STAR_DELAYS[i] + 0.15);
   });
-  const facts = [['載客', game.queue.length], ['出車', cars.length], ['最高連發', Math.max(1, bestCombo)]];
+  const facts = [['載客', game.level.queue.length], ['出車', cars.length], ['最高連發', Math.max(1, bestCombo)]];
   $('facts').replaceChildren(...facts.map(([label, value]) => {
     const fact = document.createElement('div');
     const figure = document.createElement('b');
