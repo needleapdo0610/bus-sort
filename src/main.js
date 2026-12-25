@@ -3,6 +3,7 @@ import { FEATURE_LEVELS, TIERS, generateLevel } from './generator.js';
 import { CAR_TYPES, carBox, freeDistance, garageBox } from './geometry.js';
 import { shuffleCarColors } from './bots.js';
 import { createRng } from './rng.js';
+import { preventZoom } from './zoom.js';
 import { ROAD_ROWS, Renderer, SLOT_HEADING, pointOn, smoothPath } from './render.js';
 import { celebrate } from './fireworks.js';
 import { setSoundEnabled, sounds, unlockAudio } from './audio.js';
@@ -37,7 +38,7 @@ let lastFrame = 0;
 let running = false;
 
 function readSave() {
-  const fresh = { number: 1, sound: true, speed: 1, boosters: 0, bestCombo: 0 };
+  const fresh = { number: 1, sound: true, speed: 1, theme: 'light', boosters: 0, bestCombo: 0 };
   try {
     return { ...fresh, ...JSON.parse(localStorage.getItem(SAVE_KEY)) };
   } catch {
@@ -138,12 +139,19 @@ function showTip(text) {
 
 const sideways = matchMedia('(orientation: landscape) and (max-height: 520px)');
 
+function fillScreen() {
+  // iOS makes a home screen app's viewport shorter than the screen by the status bar and clips fixed or hidden overflow to it.
+  document.documentElement.classList.toggle('full-screen', Boolean(navigator.standalone) && innerWidth === screen.width);
+  document.documentElement.style.setProperty('--screen-height', `${screen.height}px`);
+}
+
 function layout() {
+  fillScreen();
   if (!game || sideways.matches) return;
   const tip = $('tip');
   const top = (tip.hidden ? $('hud') : tip).getBoundingClientRect().bottom + 14;
   renderer.layout(
-    { width: innerWidth, height: innerHeight, top, bottom: $('tools').getBoundingClientRect().top },
+    { width: innerWidth, height: document.body.clientHeight, top, bottom: $('tools').getBoundingClientRect().top },
     game.level,
   );
   $('count').style.transform = `translate(${renderer.ring.cx}px, ${renderer.ring.cy}px) translate(-50%, -50%)`;
@@ -156,7 +164,7 @@ function updateHud() {
   tier.textContent = TIERS[game.level.tier];
   tier.dataset.tier = game.level.tier;
   showWaiting();
-  $('add-slot').disabled = game.slots.length >= MAX_SLOTS;
+  $('add-slot').setAttribute('aria-disabled', game.slots.length >= MAX_SLOTS);
 }
 
 function showWaiting() {
@@ -184,6 +192,12 @@ function showSpeed() {
   button.textContent = `x${store.speed}`;
   button.dataset.speed = store.speed;
   button.setAttribute('aria-label', `速度 ${store.speed} 倍`);
+}
+
+function applyTheme() {
+  document.documentElement.dataset.theme = renderer.theme = store.theme;
+  document.querySelector('meta[name="theme-color"]').content = store.theme === 'dark' ? '#2c5a35' : '#b9dc3f';
+  $('theme').setAttribute('aria-label', store.theme === 'dark' ? '切換成淺色' : '切換成深色');
 }
 
 function openDialog({ title, body, actions, mood = '' }) {
@@ -615,6 +629,13 @@ $('speed').addEventListener('click', () => {
   showSpeed();
   writeStore();
 });
+$('theme').addEventListener('click', () => {
+  unlockAudio();
+  store.theme = store.theme === 'dark' ? 'light' : 'dark';
+  applyTheme();
+  layout();
+  writeStore();
+});
 $('restart').addEventListener('click', () => {
   unlockAudio();
   if (scene.finished) return;
@@ -625,6 +646,9 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && scene && !scene.finished) save();
 });
 
+preventZoom();
+if (store.theme !== 'dark') store.theme = 'light';
+applyTheme();
 setSoundEnabled(store.sound);
 if (![1, 2, TOP_SPEED].includes(store.speed)) store.speed = 1;
 showSpeed();

@@ -228,6 +228,65 @@ async function speedButton() {
   check(!page.errors.length, page.errors.join('\n'));
 }
 
+async function themes() {
+  const page = await openPage('./', undefined, seed(24));
+  const seen = () => page.evaluate(`(() => {
+    const { width, height } = document.getElementById('stage');
+    const [r] = document.getElementById('stage').getContext('2d').getImageData(width / 2, height - 4, 1, 1).data;
+    return { theme: document.documentElement.dataset.theme, lot: r, page: getComputedStyle(document.body).backgroundColor };
+  })()`);
+  const light = await seen();
+  check(light.theme === 'light' && light.lot > 180, `light theme: ${JSON.stringify(light)}`);
+  await page.clickOn('#theme');
+  await sleep(400);
+  const dark = await seen();
+  check(dark.theme === 'dark' && dark.lot < 70 && dark.page !== light.page, `dark theme: ${JSON.stringify(dark)}`);
+  await page.go('./');
+  await sleep(400);
+  check((await seen()).lot < 70, 'dark theme was not saved');
+  await page.shot('dark');
+  await page.clickOn('#menu');
+  await sleep(400);
+  await page.shot('dark-menu');
+  await page.clickOn('#dialog-actions button');
+  await page.clickOn('#theme');
+  await sleep(400);
+  check((await seen()).lot > 180, 'did not switch back to light');
+  check(!page.errors.length, page.errors.join('\n'));
+}
+
+async function homeScreenApp() {
+  const page = await openPage('./', [402, 812], seed(24));
+  await page.evaluate(`Object.defineProperty(navigator, 'standalone', { value: true }); Object.defineProperty(screen, 'width', { value: 402 });
+    Object.defineProperty(screen, 'height', { value: 874 }); dispatchEvent(new Event('resize'))`);
+  const heights = await page.evaluate(`['stage', 'overlay'].map((id) => { const e = document.getElementById(id); e.hidden = false; return e.getBoundingClientRect().height; })`);
+  check(heights.every((h) => h === 874), `does not fill the screen: ${heights}`);
+  check(!page.errors.length, page.errors.join('\n'));
+}
+
+async function repeatedTaps() {
+  const page = await openPage('./', undefined, seed(24));
+  await page.call('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await page.evaluate(`window.kept = []; addEventListener('touchend', (e) => kept.push(e.defaultPrevented))`);
+  const tap = async (selector) => {
+    const [x, y] = await page.evaluate(`(()=>{const r=document.querySelector('${selector}').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+    await page.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await page.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  for (let i = 0; i < 12; i++) await tap('#add-slot');
+  await sleep(500);
+  const slots = await page.evaluate(`JSON.parse(localStorage.getItem('bus-sort-save-v1')).state.slots.length`);
+  check(slots === 10, `12 quick taps gave ${slots} slots`);
+  check((await page.evaluate(`document.getElementById('toast').textContent`)).includes('最多'), 'no message when the slots are at the limit');
+  const prevented = await page.evaluate('kept');
+  check(prevented.length === 12 && prevented.slice(1).every(Boolean), `quick taps could still zoom: ${prevented}`);
+  await sleep(500);
+  for (let i = 0; i < 2; i++) await tap('#speed');
+  await sleep(500);
+  check((await page.evaluate(`document.getElementById('speed').textContent`)) === 'x3', 'a quick second tap was lost or doubled');
+  check(!page.errors.length, page.errors.join('\n'));
+}
+
 async function tapsWhileDriving() {
   const page = await openPage('./', undefined, seed(24));
   await page.evaluate(HELPERS);
@@ -310,6 +369,9 @@ const scenarios = {
   'win advances and saves': nextLevel,
   'rapid taps': tapsWhileDriving,
   'speed button': speedButton,
+  'dark and light themes': themes,
+  'home screen app fills the screen': homeScreenApp,
+  'repeated taps do not zoom': repeatedTaps,
 };
 let failed = false;
 await Promise.all(Object.entries(scenarios).map(async ([name, run]) => {

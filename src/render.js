@@ -81,6 +81,7 @@ export function pointOn(path, travelled) {
 
 export class Renderer {
   constructor(canvas) {
+    this.theme = 'light';
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.sprites = new Map();
@@ -116,7 +117,7 @@ export class Renderer {
     this.originX = this.lotArea.x + this.lotArea.w / 2 - ((b.minX + b.maxX) / 2) * this.scale;
     this.originY = this.lotArea.y + this.lotArea.h / 2 - ((b.minY + b.maxY) / 2) * this.scale;
     this.carScale = Math.min(this.scale, (slotHeight + 2) / CAR_TYPES.l.length);
-    this.background = this.paintLayer((ctx) => paintField(ctx, { width, height, ring: this.ring, road: this.road, yardTop, lotTop }));
+    this.background = this.paintLayer((ctx) => paintField(ctx, { width, height, ring: this.ring, road: this.road, yardTop, lotTop, theme: this.theme }));
   }
 
   lotPose(car) {
@@ -405,7 +406,7 @@ export class Renderer {
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(-SLOT_TILT);
-      paintSlot(ctx, w, h, { spare: i >= count, reserved: i < count && game.status[game.slots[i]] === STATUS.TRANSIT });
+      paintSlot(ctx, w, h, { spare: i >= count, reserved: i < count && game.status[game.slots[i]] === STATUS.TRANSIT, theme: this.theme });
       ctx.restore();
     }
 

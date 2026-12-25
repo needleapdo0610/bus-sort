@@ -381,8 +381,6 @@ export function paintHelicopter(ctx, time) {
   ctx.restore();
 }
 
-const ROAD = '#8b8a9e';
-const EDGE = '#fdfcff';
 
 function paintBush(ctx, x, y, r) {
   const blobs = [[-1.1, 0.1, 0.55], [-0.5, -0.2, 0.62], [0.2, -0.28, 0.66], [0.8, -0.05, 0.58], [1.25, 0.2, 0.42], [0, 0.25, 0.6]];
@@ -416,16 +414,28 @@ function traceYard(ctx, width, top, bottom) {
   ctx.closePath();
 }
 
-export function paintField(ctx, { width, height, ring, road, yardTop, lotTop }) {
-  const grass = gradient(ctx, 0, 0, 0, lotTop, '#b9dc3f', '#a9d233');
+const SCENERY = {
+  light: {
+    grass: ['#b9dc3f', '#a9d233'], dot: '#f6ffe0', tuft: '#7fb021', rim: 'rgba(95,130,20,.5)', road: '#8b8a9e', edge: '#fdfcff', slot: '#6d7187',
+    lot: ['#efedf6', '#d9d5e2'], kerb: '#fff6ea', kerbShade: '#77768c',
+  },
+  dark: {
+    grass: ['#2c5a35', '#234a2f'], dot: '#8fc79a', tuft: '#4c8a4f', rim: 'rgba(8,24,14,.55)', road: '#3b3f57', edge: '#aab3d2', slot: '#2a2e45',
+    lot: ['#2d3150', '#20233a'], kerb: '#8b93b5', kerbShade: '#1a1d30',
+  },
+};
+
+export function paintField(ctx, { width, height, ring, road, yardTop, lotTop, theme }) {
+  const look = SCENERY[theme];
+  const grass = gradient(ctx, 0, 0, 0, lotTop, ...look.grass);
   ctx.fillStyle = grass;
   ctx.fillRect(0, 0, width, lotTop);
   for (let i = 0; i < 26; i++) {
     const x = (i * 83 + 17) % width;
     const y = (i * 137 + 29) % (yardTop + 20);
-    if (i % 3) fillCircle(ctx, x, y, 1.3, '#f6ffe0');
+    if (i % 3) fillCircle(ctx, x, y, 1.3, look.dot);
     else {
-      ctx.strokeStyle = '#7fb021';
+      ctx.strokeStyle = look.tuft;
       ctx.lineWidth = 1.6;
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -458,36 +468,36 @@ export function paintField(ctx, { width, height, ring, road, yardTop, lotTop }) 
   };
   ctx.save();
   ctx.translate(0, 3);
-  paintAsphalt(3.5, 'rgba(95,130,20,.5)');
+  paintAsphalt(3.5, look.rim);
   ctx.restore();
-  paintAsphalt(3.5, EDGE);
-  paintAsphalt(0, ROAD);
+  paintAsphalt(3.5, look.edge);
+  paintAsphalt(0, look.road);
   ctx.beginPath();
   ctx.ellipse(cx, cy, innerX, innerY, 0, 0, Math.PI * 2);
   ctx.fillStyle = grass;
   ctx.fill();
-  ctx.strokeStyle = EDGE;
+  ctx.strokeStyle = look.edge;
   ctx.lineWidth = 3.5;
   ctx.stroke();
   paintBush(ctx, 34, yardTop - 14, 12);
   paintBush(ctx, width - 34, yardTop - 14, 12);
 
-  ctx.fillStyle = gradient(ctx, 0, lotTop, 0, height, '#efedf6', '#d9d5e2');
+  ctx.fillStyle = gradient(ctx, 0, lotTop, 0, height, ...look.lot);
   ctx.fillRect(0, lotTop, width, height - lotTop);
-  ctx.fillStyle = '#77768c';
+  ctx.fillStyle = look.kerbShade;
   ctx.fillRect(0, lotTop - 3, width, 3);
-  ctx.fillStyle = '#fff6ea';
+  ctx.fillStyle = look.kerb;
   ctx.fillRect(0, lotTop, width, 4);
   ctx.fillStyle = 'rgba(110,105,140,.25)';
   ctx.fillRect(0, lotTop + 4, width, 2);
 }
 
-export function paintSlot(ctx, w, h, { spare, reserved }) {
+export function paintSlot(ctx, w, h, { spare, reserved, theme }) {
   ctx.save();
   roundRect(ctx, -w / 2, -h / 2, w, h, 5);
-  ctx.fillStyle = spare ? 'rgba(75,95,110,.55)' : reserved ? '#8a5262' : '#6d7187';
+  ctx.fillStyle = spare ? 'rgba(75,95,110,.55)' : reserved ? '#8a5262' : SCENERY[theme].slot;
   ctx.fill();
-  ctx.strokeStyle = spare ? '#86d9a8' : '#fff';
+  ctx.strokeStyle = spare ? '#86d9a8' : SCENERY[theme].edge;
   ctx.lineWidth = 2.4;
   ctx.stroke();
   if (spare) {
