@@ -232,7 +232,26 @@ async function restartClearsHelicopter() {
   check(!(await lit()), 'helicopter button still lit after restart');
 }
 
+async function worksOffline() {
+  const page = await openPage('./');
+  await page.evaluate(`navigator.serviceWorker.ready.then(() => 1)`);
+  await page.go('./');
+  await page.call('Network.enable');
+  await page.call('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+  await page.go('./');
+  const missing = await page.evaluate(`(async () => {
+    const urls = [location.href, ...performance.getEntriesByType('resource').map((r) => r.name)];
+    const hits = await Promise.all(urls.map((u) => caches.match(u, { ignoreSearch: true })));
+    return urls.filter((_, i) => !hits[i]);
+  })()`);
+  check(!missing.length, `not cached: ${missing}`);
+  const result = await page.evaluate(`import('./src/generator.js').then((m) => m.generateLevel(50).cars.length)`);
+  check(result > 0, 'cannot generate levels offline');
+  return 'reload with network off, every resource cached';
+}
+
 const scenarios = {
+  ...(base.startsWith('https:') && { 'offline': worksOffline }),
   'restart clears helicopter': restartClearsHelicopter,
   'rotation': survivesRotation,
   'damaged save and full storage': survivesBadStorage,
