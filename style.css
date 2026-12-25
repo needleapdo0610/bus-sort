@@ -172,6 +172,7 @@ body[data-screen] > :is(#hud, #count, #tip, #tools, #toast) { visibility: hidden
 #overlay[data-mood="win"] #dialog-actions { grid-template-columns: 1fr 1fr; }
 #overlay[data-mood="win"] .primary { grid-column: 1 / -1; }
 #overlay[data-mood="win"] #dialog-actions button:not(.primary) { min-height: 44px; color: var(--panel-text); }
+@media (max-height: 620px) { #dialog-actions { gap: 8px; } #dialog-actions button { min-height: 40px; } #goals { margin-bottom: 8px; } #goals li { padding: 3px 12px; } #overlay[data-mood="win"] #journey { display: none; } #overlay[data-mood="win"] .primary { min-height: 50px; } }
 @media (max-height: 720px) { #overlay[data-mood="win"] #journey-text { display: none; } #overlay[data-mood="win"] #journey { margin-bottom: 12px; } }
 #dialog-actions button { min-height: 50px; border-radius: 17px; background: var(--plain); font-size: 16px; font-weight: 800; box-shadow: 0 4px 0 var(--plain-edge); }
 #dialog-actions button:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--plain-edge); }
