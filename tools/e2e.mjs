@@ -1,0 +1,227 @@
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const base = process.argv[2] ?? 'http://localhost:8137/';
+const shots = process.argv[3];
+const profile = mkdtempSync(join(tmpdir(), 'bus-sort-e2e-'));
+const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
+  '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio',
+  '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', 'about:blank',
+], { stdio: ['ignore', 'ignore', 'pipe'] });
+const endpoint = await new Promise((resolve) => {
+  let log = '';
+  chrome.stderr.on('data', (d) => {
+    log += d;
+    const match = log.match(/ws:\/\/\S+/);
+    if (match) resolve(match[0]);
+  });
+});
+const socket = new WebSocket(endpoint);
+await new Promise((resolve) => (socket.onopen = resolve));
+let nextId = 0;
+const pending = new Map();
+const listeners = [];
+socket.onmessage = ({ data }) => {
+  const message = JSON.parse(data);
+  if (!message.id) return listeners.forEach((l) => l(message));
+  const { resolve, reject } = pending.get(message.id);
+  pending.delete(message.id);
+  message.error ? reject(new Error(message.error.message)) : resolve(message.result);
+};
+const send = (method, params = {}, sessionId) =>
+  new Promise((resolve, reject) => {
+    pending.set(++nextId, { resolve, reject });
+    socket.send(JSON.stringify({ id: nextId, method, params, sessionId }));
+  });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function openPage(path, [width, height] = [390, 844], prepare = '') {
+  const { browserContextId } = await send('Target.createBrowserContext');
+  const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId, newWindow: true });
+  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+  const errors = [];
+  listeners.push((m) => {
+    if (m.sessionId !== sessionId) return;
+    if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push('console.error');
+  });
+  const call = (method, params) => send(method, params, sessionId);
+  await call('Runtime.enable');
+  await call('Page.enable');
+  await call('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true });
+  const evaluate = async (expression) => {
+    const r = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description);
+    return r.result.value;
+  };
+  const go = async (target) => {
+    await call('Page.navigate', { url: new URL(target, base).href });
+    for (let i = 0; i < 100; i++) {
+      await sleep(100);
+      if (await evaluate(`!!document.getElementById('level')?.textContent`).catch(() => false)) return;
+    }
+    throw new Error(`page did not start: ${target}`);
+  };
+  const click = async (x, y) => {
+    await call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+  };
+  const clickOn = async (selector) => {
+    const [x, y] = await evaluate(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+    await click(x, y);
+  };
+  const shot = async (name) => {
+    if (!shots) return;
+    const { data } = await call('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(join(shots, `${name}.png`), Buffer.from(data, 'base64'));
+  };
+  if (prepare) {
+    await go('style.css').catch(() => {});
+    await evaluate(prepare);
+  }
+  await go(path);
+  return { call, evaluate, go, click, clickOn, shot, errors };
+}
+
+const check = (condition, message) => {
+  if (!condition) throw new Error(message);
+};
+const seed = (number) => `localStorage.setItem('bus-sort-save-v1', JSON.stringify({ number: ${number}, sound: false }))`;
+const HELPERS = `(async () => {
+  const { Renderer } = await import('./src/render.js');
+  const { Game } = await import('./src/engine.js');
+  const $ = (id) => document.getElementById(id);
+  window.look = () => {
+    const saved = JSON.parse(localStorage.getItem('bus-sort-save-v1'));
+    const game = new Game(saved.level, saved.state);
+    const mirror = new Renderer(document.createElement('canvas'));
+    const top = ($('tip').hidden ? $('hud') : $('tip')).getBoundingClientRect().bottom + 4;
+    mirror.layout({ width: innerWidth, height: innerHeight, top, bottom: $('tools').getBoundingClientRect().top }, saved.level);
+    const at = (id) => { const p = mirror.lotPose(saved.level.cars[id]); return [p.x, p.y]; };
+    return { status: game.status, colors: game.colors, slots: game.slots, left: game.queue.length - game.head,
+      stuck: game.isStuck(), movable: game.movableCars().map((id) => [id, ...at(id)]),
+      blocked: game.status.flatMap((s, id) => s === 1 && !game.canMove(id) ? [[id, ...at(id)]] : []) };
+  };
+})()`;
+
+async function solves(number, size) {
+  const page = await openPage(`./?level=${number}`, size);
+  await page.shot(`level-${number}-${size?.join('x') ?? 'default'}`);
+  const result = await page.evaluate(`import('./tools/autoplay.js').then((m) => m.autoplay(${number}))`);
+  check(result.won, JSON.stringify(result));
+  check(!page.errors.length, page.errors.join('\n'));
+  return `${result.cars} cars`;
+}
+
+async function stuckAndBoosters() {
+  const page = await openPage('./', undefined, seed(24));
+  await page.evaluate(HELPERS);
+  const look = () => page.evaluate('look()');
+  const start = await look();
+
+  const [blockedId, bx, by] = start.blocked[0];
+  await page.click(bx, by);
+  await sleep(700);
+  check((await look()).status[blockedId] === 1, 'blocked car left the lot');
+
+  await page.clickOn('#shuffle');
+  await sleep(300);
+  check(JSON.stringify((await look()).colors) !== JSON.stringify(start.colors), 'shuffle changed nothing');
+
+  await page.clickOn('#airlift');
+  const [liftId, lx, ly] = (await look()).blocked[0];
+  await page.click(lx, ly);
+  await sleep(300);
+  await page.shot('airlift');
+  await sleep(2500);
+  check((await look()).status[liftId] >= 3, 'airlifted car did not arrive');
+
+  const dialogOpen = () => page.evaluate(`!document.getElementById('overlay').hidden && document.getElementById('dialog-title').textContent`);
+  for (let i = 0; i < 20 && !(await dialogOpen()); i++) {
+    const s = await look();
+    if (!s.slots.includes(-1)) { await sleep(500); continue; }
+    const front = await page.evaluate(`(()=>{const s=JSON.parse(localStorage.getItem('bus-sort-save-v1')).state;return s.queue[s.head]})()`);
+    const pick = s.movable.find(([id]) => s.colors[id] !== front) ?? s.movable[0];
+    await page.click(pick[1], pick[2]);
+    await sleep(1800);
+  }
+  check((await dialogOpen()) === '車格塞滿了', 'stuck dialog did not appear');
+  await page.shot('stuck');
+
+  await page.go('./');
+  await page.evaluate(HELPERS);
+  await sleep(500);
+  check((await dialogOpen()) === '車格塞滿了', 'stuck state lost after reopening');
+  await page.clickOn('#dialog-actions button:nth-child(1)');
+  await sleep(400);
+  check((await look()).slots.length === 6, 'add slot failed');
+  const beforeSort = (await look()).left;
+  await page.clickOn('#sort');
+  await sleep(6000);
+  const after = await look();
+  check(after.left < beforeSort && after.slots.every((id) => id < 0), 'sorted passengers did not empty the slots');
+  await page.shot('after-sort');
+
+  await page.go('./');
+  await page.evaluate(HELPERS);
+  const resumed = await look();
+  check(resumed.left === after.left && resumed.slots.length === 6, 'progress lost after reopening');
+
+  await page.clickOn('#menu');
+  await page.clickOn('#dialog-actions button:nth-child(2)');
+  await sleep(300);
+  const restarted = await look();
+  check(restarted.left === start.left && JSON.stringify(restarted.colors) === JSON.stringify(start.colors), 'restart is not the original level');
+  check(!page.errors.length, page.errors.join('\n'));
+}
+
+async function nextLevel() {
+  const page = await openPage('./');
+  await page.evaluate(`import('./tools/autoplay.js').then((m) => m.autoplay(1))`);
+  await page.clickOn('#dialog-actions button');
+  await sleep(300);
+  check((await page.evaluate(`document.getElementById('level').textContent`)) === '第 2 關', 'did not advance');
+  await page.go('./');
+  check((await page.evaluate(`document.getElementById('level').textContent`)) === '第 2 關', 'level not saved');
+  check(!page.errors.length, page.errors.join('\n'));
+}
+
+async function tapsWhileDriving() {
+  const page = await openPage('./', undefined, seed(24));
+  await page.evaluate(HELPERS);
+  for (const [, x, y] of (await page.evaluate('look()')).movable.slice(0, 5)) await page.click(x, y);
+  await sleep(120);
+  await page.shot('rapid-taps');
+  await sleep(4000);
+  const state = await page.evaluate('look()');
+  check(!state.status.includes(2), 'a car never arrived');
+  check(!page.errors.length, page.errors.join('\n'));
+}
+
+const scenarios = {
+  'level 10 mystery': () => solves(10),
+  'level 18 garage': () => solves(18),
+  'level 31 lock': () => solves(31),
+  'level 14 on 375x667': () => solves(14, [375, 667]),
+  'level 100 on 440x956': () => solves(100, [440, 956]),
+  'boosters, stuck, resume, restart': stuckAndBoosters,
+  'win advances and saves': nextLevel,
+  'rapid taps': tapsWhileDriving,
+};
+let failed = false;
+await Promise.all(Object.entries(scenarios).map(async ([name, run]) => {
+  try {
+    console.log(`PASS ${name} ${(await run()) ?? ''}`);
+  } catch (error) {
+    failed = true;
+    console.log(`FAIL ${name}: ${error.message}`);
+  }
+}));
+const closed = new Promise((resolve) => chrome.once('exit', resolve));
+chrome.kill();
+await closed;
+rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+process.exit(failed ? 1 : 0);

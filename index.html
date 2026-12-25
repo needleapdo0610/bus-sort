@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>巴士疏運</title>
+<meta name="description" content="把卡住的車依序開出去，載走同色乘客的益智遊戲">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="巴士疏運">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#a8d672">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="stage" aria-label="遊戲畫面"></canvas>
+<header id="hud">
+  <div class="pill"><b id="level"></b><span id="tier"></span></div>
+  <div class="pill count">剩 <b id="left"></b> 人</div>
+  <button id="menu" class="pill" aria-label="選單">☰</button>
+</header>
+<p id="tip" hidden></p>
+<nav id="tools">
+  <button id="add-slot"><i>➕</i>加車格</button>
+  <button id="airlift"><i>🚁</i>直升機</button>
+  <button id="shuffle"><i>🎨</i>洗車色</button>
+  <button id="sort"><i>🧍</i>乘客排序</button>
+</nav>
+<div id="toast" role="status"></div>
+<div id="overlay" hidden>
+  <section role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+    <h2 id="dialog-title"></h2>
+    <p id="dialog-body"></p>
+    <div id="dialog-actions"></div>
+  </section>
+</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

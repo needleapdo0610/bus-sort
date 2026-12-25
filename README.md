@@ -1,0 +1,12 @@
+# 巴士疏運
+
+Tap parked vehicles so they drive out along their arrow, pick up passengers of the same color from the front of the queue, and clear the lot. Levels are generated from the level number, get harder as you go, and never run out. Boosters are unlimited.
+
+Plain HTML, Canvas and ES modules. No dependencies and no build step.
+
+- `npm test`: engine rules, booster safety and levels 1-1000
+- `npm run stats -- 200`: bot win rates and generation time per difficulty band
+- `npm run serve`, then `node tools/e2e.mjs`: playthroughs in headless Chrome (macOS)
+- `?level=60` opens any level without touching saved progress
+
+Bump `CACHE` in `sw.js` with every release, otherwise installed copies keep the old files.

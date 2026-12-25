@@ -1,0 +1,57 @@
+export const CAR_WIDTH = 7;
+export const CAR_TYPES = {
+  s: { capacity: 4, length: 10 },
+  m: { capacity: 12, length: 14 },
+  l: { capacity: 24, length: 20 },
+};
+export const GARAGE_SIZE = 10;
+
+const EXIT_DISTANCE = 400;
+const CORRIDOR_SHRINK = 0.6;
+
+export function box(x, y, angle, length, width) {
+  const r = (angle * Math.PI) / 180;
+  return { x, y, ux: Math.cos(r), uy: Math.sin(r), hl: length / 2, hw: width / 2 };
+}
+
+export const carBox = (car, inflate = 0) =>
+  box(car.x, car.y, car.angle, CAR_TYPES[car.type].length + inflate, CAR_WIDTH + inflate);
+
+export const garageBox = (garage, inflate = 0) =>
+  box(garage.x, garage.y, garage.angle, GARAGE_SIZE + inflate, GARAGE_SIZE + inflate);
+
+function separatedOn(ax, ay, a, b) {
+  const distance = Math.abs((b.x - a.x) * ax + (b.y - a.y) * ay);
+  const reach = (o) =>
+    o.hl * Math.abs(o.ux * ax + o.uy * ay) + o.hw * Math.abs(-o.uy * ax + o.ux * ay);
+  return distance >= reach(a) + reach(b);
+}
+
+export function overlaps(a, b) {
+  return !(
+    separatedOn(a.ux, a.uy, a, b) ||
+    separatedOn(-a.uy, a.ux, a, b) ||
+    separatedOn(b.ux, b.uy, a, b) ||
+    separatedOn(-b.uy, b.ux, a, b)
+  );
+}
+
+export function exitCorridor(car, distance = EXIT_DISTANCE) {
+  const length = CAR_TYPES[car.type].length + distance;
+  const c = box(car.x, car.y, car.angle, length, CAR_WIDTH - CORRIDOR_SHRINK);
+  c.x += (c.ux * distance) / 2;
+  c.y += (c.uy * distance) / 2;
+  return c;
+}
+
+export function freeDistance(car, obstacles) {
+  let low = 0;
+  let high = EXIT_DISTANCE;
+  for (let i = 0; i < 16; i++) {
+    const mid = (low + high) / 2;
+    const corridor = exitCorridor(car, mid);
+    if (obstacles.some((o) => overlaps(corridor, o))) high = mid;
+    else low = mid;
+  }
+  return low;
+}
