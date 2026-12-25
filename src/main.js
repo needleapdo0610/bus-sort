@@ -1,8 +1,9 @@
 import { BASE_SLOTS, Game, LANES, MAX_SLOTS, STATUS } from './engine.js';
-import { FEATURE_LEVELS, TIERS, generateLevel } from './generator.js';
+import { FEATURE_LEVELS, TIERS, generateLevel, tierOf } from './generator.js';
 import { CAR_TYPES, carBox, freeDistance, garageBox } from './geometry.js';
 import { shuffleCarColors } from './bots.js';
 import { createRng } from './rng.js';
+import { createScreens, goalList, starText, starsFor } from './screens.js';
 import { preventZoom } from './zoom.js';
 import { ROAD_ROWS, Renderer, SLOT_HEADING, pointOn, smoothPath } from './render.js';
 import { celebrate } from './fireworks.js';
@@ -38,7 +39,7 @@ let lastFrame = 0;
 let running = false;
 
 function readSave() {
-  const fresh = { number: 1, sound: true, speed: 1, theme: 'light', boosters: 0, bestCombo: 0 };
+  const fresh = { number: 1, sound: true, speed: 1, theme: 'light', boosters: 0, bestCombo: 0, stars: {} };
   try {
     return { ...fresh, ...JSON.parse(localStorage.getItem(SAVE_KEY)) };
   } catch {
@@ -81,11 +82,39 @@ function loadLevel(number) {
   return level;
 }
 
+const screens = createScreens({
+  store,
+  onClose: () => wake(),
+  onPlay() {
+    if (scene.finished) startLevel(store.number);
+    else screens.close();
+  },
+  onPickLevel: showLevelCard,
+});
+
+function boardTouched() {
+  return !scene.finished && (game.slots.some((id) => id >= 0) || game.waiting() < game.level.queue.length || store.boosters > 0);
+}
+
+function showLevelCard(number) {
+  const resumable = number === store.number && boardTouched();
+  const best = store.stars[number] ?? 0;
+  const start = { label: resumable ? '從頭挑戰' : '開始挑戰', primary: !resumable, run: () => startLevel(number) };
+  openDialog({
+    title: `第 ${number} 關`,
+    body: `${TIERS[tierOf(number)]}・${best ? `最佳紀錄 ${starText(best)}` : '還沒有星星'}${!resumable && boardTouched() ? `\n第 ${store.number} 關玩到一半的進度不會保留` : ''}`,
+    goals: resumable ? store.boosters : undefined,
+    showGoals: true,
+    actions: [...(resumable ? [{ label: '繼續玩', primary: true, run: screens.close }] : []), start, { label: '返回' }],
+  });
+}
+
 function startLevel(number, { restart = false } = {}) {
   const level = restart ? game.level : loadLevel(number);
   store.number = number;
   store.boosters = store.bestCombo = 0;
   begin(new Game(level));
+  screens.close();
   save();
 }
 
@@ -164,7 +193,14 @@ function updateHud() {
   tier.textContent = TIERS[game.level.tier];
   tier.dataset.tier = game.level.tier;
   showWaiting();
+  showLiveStars();
   $('add-slot').setAttribute('aria-disabled', game.slots.length >= MAX_SLOTS);
+}
+
+function showLiveStars() {
+  const stars = starsFor(store.boosters);
+  $('live-stars').textContent = starText(stars);
+  $('live-stars').setAttribute('aria-label', `目前可拿 ${stars} 顆星`);
 }
 
 function showWaiting() {
@@ -200,7 +236,9 @@ function applyTheme() {
   $('theme').setAttribute('aria-label', store.theme === 'dark' ? '切換成淺色' : '切換成深色');
 }
 
-function openDialog({ title, body, actions, mood = '' }) {
+function openDialog({ title, body, actions, mood = '', showGoals = false, goals }) {
+  $('goals').hidden = !showGoals;
+  $('goals').replaceChildren(...goalList(goals));
   $('overlay').dataset.mood = mood;
   $('dialog-title').textContent = title;
   $('dialog-body').textContent = body;
@@ -228,7 +266,10 @@ function tapCar(id) {
   const from = renderer.lotPose(game.level.cars[id]);
   const result = game.dispatch(id, { airlift });
   if (!result.ok) return refuse(id, result.reason);
-  if (airlift) store.boosters += 1;
+  if (airlift) {
+    store.boosters += 1;
+    showLiveStars();
+  }
   setPicking(false);
   scene.hintCar = -1;
   scene.stuckShown = false;
@@ -502,6 +543,9 @@ function finishLevel() {
   const { number } = game.level;
   const { boosters, bestCombo } = store;
   store.number = number + 1;
+  store.stars[number] = Math.max(store.stars[number] ?? 0, starsFor(boosters));
+  if (number === store.frontier) store.frontier += 1;
+  while (store.stars[store.frontier]) store.frontier += 1;
   store.level = store.state = undefined;
   writeStore();
   for (const x of [0.12, 0.5, 0.88]) burstConfetti(renderer.width * x, renderer.lane, 45, { reach: 2.6, rise: 0.28, size: 1.1 });
@@ -511,12 +555,16 @@ function finishLevel() {
 
 function showWin({ number, boosters, bestCombo }) {
   const { tier, cars } = game.level;
-  const stars = boosters === 0 ? 3 : boosters <= 2 ? 2 : 1;
+  const stars = starsFor(boosters);
   openDialog({
     mood: 'win',
     title: '過關！',
-    body: `第 ${number} 關（${TIERS[tier]}）${boosters ? '完成' : '全靠自己解開！'}`,
-    actions: [{ label: '下一關', primary: true, run: () => startLevel(number + 1) }],
+    body: `第 ${number} 關（${TIERS[tier]}）${boosters ? `用了 ${boosters} 次道具` : '全靠自己解開！'}`,
+    actions: [
+      { label: '下一關', primary: true, run: () => startLevel(number + 1) },
+      stars < 3 ? { label: '再挑戰 3 星', run: restart } : { label: '回主畫面', run: screens.openHome },
+      { label: '選擇關卡', run: screens.openLevels },
+    ],
   });
   $('stars').setAttribute('aria-label', `${stars} 顆星`);
   [...$('stars').children].forEach((star, i) => {
@@ -555,21 +603,34 @@ function showStuck() {
 
 const restart = () => startLevel(game.level.number, { restart: true });
 
+function toggleSound() {
+  store.sound = !store.sound;
+  setSoundEnabled(store.sound);
+  writeStore();
+}
+
+function toggleTheme() {
+  store.theme = store.theme === 'dark' ? 'light' : 'dark';
+  applyTheme();
+  layout();
+  writeStore();
+}
+
 function openMenu() {
   const label = store.sound ? '關閉音效' : '開啟音效';
   openDialog({
     title: '選單',
-    body: `第 ${game.level.number} 關`,
+    body: `第 ${game.level.number} 關・道具已用 ${store.boosters} 次`,
+    showGoals: true,
+    goals: store.boosters,
     actions: [
       { label: '繼續玩', primary: true },
       { label: '重玩這關', run: restart },
+      { label: '選擇關卡', run: screens.openLevels },
+      { label: '回主畫面', run: screens.openHome },
       {
         label,
-        run() {
-          store.sound = !store.sound;
-          setSoundEnabled(store.sound);
-          save();
-        },
+        run: toggleSound,
       },
     ],
   });
@@ -583,14 +644,14 @@ function isBusy() {
 }
 
 function wake() {
-  if (running || !scene || !renderer.background || sideways.matches) return;
+  if (running || !scene || !renderer.background || sideways.matches || screens.isOpen()) return;
   running = true;
   lastFrame = performance.now();
   requestAnimationFrame(frame);
 }
 
 function frame(now) {
-  if (sideways.matches) {
+  if (sideways.matches || screens.isOpen()) {
     running = false;
     return;
   }
@@ -631,11 +692,15 @@ $('speed').addEventListener('click', () => {
 });
 $('theme').addEventListener('click', () => {
   unlockAudio();
-  store.theme = store.theme === 'dark' ? 'light' : 'dark';
-  applyTheme();
-  layout();
-  writeStore();
+  toggleTheme();
 });
+for (const [id, toggle] of [['home-sound', toggleSound], ['home-theme', toggleTheme]]) {
+  $(id).addEventListener('click', () => {
+    unlockAudio();
+    toggle();
+    screens.openHome();
+  });
+}
 $('restart').addEventListener('click', () => {
   unlockAudio();
   if (scene.finished) return;
@@ -647,12 +712,17 @@ document.addEventListener('visibilitychange', () => {
 });
 
 preventZoom();
+if (typeof store.stars !== 'object' || !store.stars) store.stars = {};
+if (!(store.frontier >= 1)) store.frontier = store.number;
 if (store.theme !== 'dark') store.theme = 'light';
 applyTheme();
 setSoundEnabled(store.sound);
 if (![1, 2, TOP_SPEED].includes(store.speed)) store.speed = 1;
 showSpeed();
 if (previewLevel) startLevel(previewLevel);
-else if (!resumeSavedBoard()) startLevel(store.number);
+else {
+  if (!resumeSavedBoard()) startLevel(store.number);
+  screens.openHome();
+}
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});

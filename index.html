@@ -23,7 +23,7 @@
   <button id="restart" aria-label="重玩這關"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9h8a5 5 0 0 1 0 10H8M10 4 5 9l5 5" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   <button id="speed"></button>
   </div>
-  <div id="title"><b id="level"></b><span id="tier"></span></div>
+  <div id="title"><b id="level"></b><span id="tier"></span><span id="live-stars"></span></div>
   <div>
   <button id="theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="moon" d="M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z" fill="#fff" stroke="#fff" stroke-width="1.500" stroke-linejoin="round"/><g class="sun" stroke="#fff" stroke-width="2.600" stroke-linecap="round"><circle cx="12" cy="12" r="4.200" fill="#fff" stroke="none"/><path d="M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400"/></g></svg></button>
   <button id="menu" aria-label="選單"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" stroke="#fff" stroke-width="5" stroke-linecap="round"/></svg></button>
@@ -39,6 +39,21 @@
   <button id="sort"><svg viewBox="0 0 64 62" aria-hidden="true"><g transform="translate(0)"><path d="M7 48v7m7-7v7" stroke="url(#red-d)" stroke-width="5" stroke-linecap="round"/><rect x="3.5" y="33" width="14" height="18" rx="6" fill="url(#red-d)"/><rect x="0" y="17" width="21" height="21" rx="8" fill="url(#red)"/></g><g transform="translate(21.5)"><path d="M7 48v7m7-7v7" stroke="url(#red-d)" stroke-width="5" stroke-linecap="round"/><rect x="3.5" y="33" width="14" height="18" rx="6" fill="url(#red-d)"/><rect x="0" y="17" width="21" height="21" rx="8" fill="url(#red)"/></g><g transform="translate(43)"><path d="M7 48v7m7-7v7" stroke="url(#green-d)" stroke-width="5" stroke-linecap="round"/><rect x="3.5" y="33" width="14" height="18" rx="6" fill="url(#green-d)"/><rect x="0" y="17" width="21" height="21" rx="8" fill="url(#green)"/></g><path d="M8 8.500h37" stroke="#8a4b00" stroke-width="9" stroke-linecap="round"/><path d="m42 0 13 8.500L42 17z" fill="#8a4b00" stroke="#8a4b00" stroke-width="4" stroke-linejoin="round"/><rect x="5" y="5" width="40" height="5.500" rx="2.700" fill="#ffd23f"/><path d="m43 2 9.500 6L43 14z" fill="#ffd23f" stroke="#ffd23f" stroke-width="2" stroke-linejoin="round"/></svg><span>乘客排序</span></button>
 </nav>
 <div id="toast" role="status"></div>
+<main id="home" hidden>
+  <p id="home-stars" class="star-total"></p>
+  <canvas id="home-art" aria-hidden="true"></canvas>
+  <h1>巴士疏運</h1>
+  <button id="play" class="big">開始玩<small id="play-number"></small></button>
+  <button id="newest"></button>
+  <button id="choose">選擇關卡</button>
+  <div class="pair"><button id="home-sound"></button><button id="home-theme"></button></div>
+</main>
+<main id="levels" hidden>
+  <header><button id="levels-back" aria-label="回主畫面">‹</button><h2>選擇關卡</h2><p id="levels-stars" class="star-total"></p></header>
+  <div id="level-grid"></div>
+  <nav><button id="page-back" aria-label="上一頁">‹</button><b id="page-name"></b><button id="page-next" aria-label="下一頁">›</button></nav>
+  <form id="jump"><label for="jump-number">跳到第</label><input id="jump-number" type="number" inputmode="numeric" min="1" max="9999" required><span>關</span><button>前往</button></form>
+</main>
 <div id="overlay" hidden>
   <div id="rays" aria-hidden="true"></div>
   <canvas id="fireworks" aria-hidden="true"></canvas>
@@ -47,6 +62,7 @@
     <div id="stars" role="img"><svg viewBox="0 0 60 58"><path d="m30 4 8 16.500 18 2.600-13 12.700 3 18L30 45.300 13.900 53.800l3.100-18L4 23.100l18-2.600z" stroke-width="6" stroke-linejoin="round"/></svg><svg viewBox="0 0 60 58"><path d="m30 4 8 16.500 18 2.600-13 12.700 3 18L30 45.300 13.900 53.800l3.100-18L4 23.100l18-2.600z" stroke-width="6" stroke-linejoin="round"/></svg><svg viewBox="0 0 60 58"><path d="m30 4 8 16.500 18 2.600-13 12.700 3 18L30 45.300 13.900 53.800l3.100-18L4 23.100l18-2.600z" stroke-width="6" stroke-linejoin="round"/></svg></div>
     <h2 id="dialog-title"></h2>
     <p id="dialog-body"></p>
+    <ul id="goals"></ul>
     <div id="facts"></div>
     <div id="journey" aria-hidden="true"></div>
     <p id="journey-text"></p>

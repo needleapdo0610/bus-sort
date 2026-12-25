@@ -57,11 +57,14 @@ async function openPage(path, [width, height] = [390, 844], prepare = '') {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description);
     return r.result.value;
   };
-  const go = async (target) => {
+  const go = async (target, { enter = true } = {}) => {
     await call('Page.navigate', { url: new URL(target, base).href });
     for (let i = 0; i < 100; i++) {
       await sleep(100);
-      if (await evaluate(`!!document.getElementById('level')?.textContent`).catch(() => false)) return;
+      if (await evaluate(`!!document.getElementById('level')?.textContent`).catch(() => false)) {
+        if (enter) await evaluate(`document.getElementById('home').hidden || document.getElementById('play').click()`);
+        return;
+      }
     }
     throw new Error(`page did not start: ${target}`);
   };
@@ -177,6 +180,7 @@ async function stuckAndBoosters() {
   check((await boosters()) === 4, 'booster count lost after reopening');
 
   await page.clickOn('#menu');
+  await page.shot('menu');
   await page.clickOn('#dialog-actions button:nth-child(2)');
   await sleep(300);
   const restarted = await look();
@@ -225,6 +229,51 @@ async function speedButton() {
   check((await label()) === 'x3', 'speed was not saved');
   await page.clickOn('#speed');
   check((await label()) === 'x1', 'speed did not wrap to x1');
+  check(!page.errors.length, page.errors.join('\n'));
+}
+
+async function homeAndLevels() {
+  const page = await openPage('./', undefined, `localStorage.setItem('bus-sort-save-v1', JSON.stringify({ number: 24, sound: false, stars: { 3: 2 } }))`);
+  const text = (id) => page.evaluate(`document.getElementById('${id}').textContent`);
+  const saved = () => page.evaluate(`JSON.parse(localStorage.getItem('bus-sort-save-v1'))`);
+  await page.go('./', { enter: false });
+  await page.shot('home');
+  check((await text('play-number')) === '第 24 關', 'home does not show the current level');
+  check((await text('home-stars')) === '★ 2', 'home does not show the star total');
+  const before = await page.evaluate(`document.getElementById('left').textContent`);
+  await sleep(600);
+  check((await page.evaluate(`document.getElementById('left').textContent`)) === before, 'the game runs behind the home screen');
+
+  await page.clickOn('#choose');
+  await sleep(200);
+  await page.shot('levels');
+  check((await text('page-name')) === '21–40', 'level list does not open at the current level');
+  await page.clickOn('#page-back');
+  await page.clickOn('#level-grid button:nth-child(3)');
+  await sleep(300);
+  await page.shot('level-card');
+  check((await text('dialog-title')) === '第 3 關' && (await text('dialog-body')).includes('★★☆'), 'level card does not show the best result');
+  check((await page.evaluate(`document.querySelectorAll('#goals li').length`)) === 3, 'star conditions are missing');
+  await page.clickOn('#dialog-actions .primary');
+  await sleep(300);
+  check((await text('level')) === '第 3 關' && (await text('live-stars')) === '★★★', 'picked level did not start');
+  const result = await page.evaluate(`import('./tools/autoplay.js').then((m) => m.autoplay(3))`);
+  check(result.won, JSON.stringify(result));
+  const after = await saved();
+  check(after.stars[3] === 3 && after.frontier === 24 && after.number === 4, `after replay: ${JSON.stringify([after.stars, after.frontier, after.number])}`);
+
+  await page.clickOn('#dialog-actions button:nth-child(3)');
+  await page.evaluate(`document.getElementById('jump-number').value = '777'`);
+  await page.clickOn('#jump button');
+  await sleep(300);
+  check((await text('dialog-title')) === '第 777 關', 'jump did not open the level');
+  await page.clickOn('#dialog-actions .primary');
+  await sleep(1200);
+  check((await text('level')) === '第 777 關', 'jumped level did not start');
+  await page.clickOn('#add-slot');
+  check((await text('live-stars')) === '★★☆', 'live stars ignore boosters');
+  await page.go('./', { enter: false });
+  check((await text('newest')) === '最新進度：第 24 關', 'newest level is lost after a jump');
   check(!page.errors.length, page.errors.join('\n'));
 }
 
@@ -369,6 +418,7 @@ const scenarios = {
   'win advances and saves': nextLevel,
   'rapid taps': tapsWhileDriving,
   'speed button': speedButton,
+  'home, level list and stars': homeAndLevels,
   'dark and light themes': themes,
   'home screen app fills the screen': homeScreenApp,
   'repeated taps do not zoom': repeatedTaps,

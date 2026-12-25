@@ -39,7 +39,7 @@ function colorCount(level) {
   return 8;
 }
 
-function tierOf(level) {
+export function tierOf(level) {
   if (level <= 4) return 0;
   if (level % 10 === 0) return 3;
   if (level % 5 === 0) return 2;

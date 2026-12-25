@@ -1,9 +1,9 @@
-const CACHE = 'bus-sort-9';
+const CACHE = 'bus-sort-10';
 const FILES = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'src/main.js', 'src/render.js', 'src/art.js', 'src/fireworks.js', 'src/engine.js', 'src/geometry.js', 'src/generator.js',
-  'src/bots.js', 'src/rng.js', 'src/audio.js', 'src/zoom.js', 'src/worker.js',
+  'src/bots.js', 'src/rng.js', 'src/audio.js', 'src/zoom.js', 'src/screens.js', 'src/worker.js',
 ];
 
 self.addEventListener('install', (event) => {
