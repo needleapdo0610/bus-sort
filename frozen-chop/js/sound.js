@@ -9,6 +9,9 @@ class Sound {
   play(e, d) {
     switch (e) {
       case 'hit': if (d.kind === 0) { if (this.ok('hit', .05)) { this.noise(2600, 700, .07, .5, .8); this.tone(210, 70, .11, .55, 'triangle'); if (d.cr) this.tone(1400, 2100, .12, .12, 'square'); } } else if (this.ok('hit2', .09)) this.noise(1900, 600, .05, .13, .8); break;
+      case 'bang': if (d.me ? this.ok('bang', .06) : this.ok('bang2', .11)) { const v = d.me ? 1 : .28; this.noise(3200, 260, .16, .6 * v, .6); this.noise(700, 90, .22, .5 * v, .7, 'lowpass'); this.tone(170, 45, .14, .55 * v, 'triangle'); if (d.me) this.tone(1500, 900, .04, .06, 'square', .17); } break;
+      case 'heavy': if (this.ok('heavy', .1)) { this.tone(120, 36, .28, .75); this.noise(1200, 160, .2, .4, .7); } break;
+      case 'wep': if (this.ok('wep', .05)) { this.noise(4200, 2600, .05, .16, 2); this.tone(620, 930, .07, .12, 'triangle', .04); } break;
       case 'pick': if (this.ok('pick', .035)) { const n = Math.min(d, 60), sc = [0, 2, 4, 7, 9], f = 380 * Math.pow(2, (sc[n % 5] + 12 * Math.floor(n / 5 % 3)) / 12 + Math.floor(n / 15) * .04); this.tone(f, f * 1.5, .07, .16); } break;
       case 'pickLog': if (this.ok('plog', .04)) { const f = 210 + Math.min(d, 40) * 7; this.tone(f, f * .7, .08, .24, 'triangle'); this.noise(900, 500, .04, .1); } break;
       case 'chopTree': if (this.ok('tree', .06)) { this.noise(1300, 420, .08, .34, 1.4); this.tone(190, 95, .1, .34, 'triangle'); } break;

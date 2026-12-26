@@ -13,7 +13,7 @@ function fmt(n) {
 const MAP = {
   gateZ: -7, gateX: 3.0, campX: 7.4, campZ: 14, fieldX: 9.5, fieldZ: -24, eastX: 7.5, eastZ0: 0.4, eastZ1: 4.8, mktX: 19.5, mktZ0: -5.5, mktZ1: 10,
   beast: [0, -19], vein: [-5.4, 12.2], furnace: [0.1, 12], furIn: [-1.7, 10.6], furOut: [2.3, 10.7], anvil: [5.3, 8.2], anvIn: [4.0, 8.9], rack: [5.6, 5.2], table: [5.0, -6.3], tblIn: [5.0, -4.7],
-  store: [-5.6, -4.6], storeIn: [-3.7, -3.2], stall: [-6.0, 4.6], stallIn: [-4.2, 4.9], fire: [0, 3.4], gong: [2.7, -2.6], cata: [-6.6, -9.2], butler: [-5.9, 8.4], tower: [7.4, -7.2],
+  store: [-5.6, -4.6], storeIn: [-3.7, -3.2], stall: [-6.0, 4.6], stallIn: [-4.2, 4.9], fire: [0, 3.4], gong: [2.7, -2.6], cata: [-6.6, -9.2], butler: [-5.9, 8.4], gun: [5.9, 12.5], tower: [7.4, -7.2],
   grill: [11.6, -1.8], grillIn: [10.0, 0.0], grillOut: [13.3, -0.6], counter: [15.6, 3.2], cntIn: [14.2, 3.0], cash: [14.0, 5.6], queue: [17.4, 3.2],
   /* 西邊林場 */
   westX: -7.9, westZ0: -1.7, westZ1: 1.9, lotX: -21, lotZ0: -6.2, lotZ1: 10.6, shed: [-10.8, -3.4], shedIn: [-10.0, -1.5], fuelIn: [-1.7, 10.6], fuel: [-2.1, 13.1], totem: [3.0, 4.9],
@@ -32,18 +32,26 @@ const PADS = [
   { id: 'jack', name: '雇伐木工', at: [-9.9, 1.6], cost: 26, cur: 'wood', icon: 'jack', req: s => s.pads.forest },
   { id: 'smith', name: '雇鐵匠', at: [2.6, 7.4], cost: 55, icon: 'smith', req: s => s.pads.stall },
   { id: 'courier', name: '雇送刀工', at: [3.4, 1.4], cost: 75, icon: 'courier', req: s => s.pads.smith },
+  { id: 'gun', name: '槍匠鋪', at: [4.5, 10.9], cost: 90, icon: 'gun', req: s => s.pads.courier },
   { id: 'hauler', name: '雇搬肉工', at: [-1.9, -4.5], cost: 100, icon: 'hauler', req: s => s.pads.courier },
   { id: 'stoker', name: '雇添柴工', at: [-2.5, 7.5], cost: 90, cur: 'wood', icon: 'stoker', req: s => s.pads.jack && s.pads.smith },
   { id: 'gong', name: '開飯鑼', at: [2.7, -1.9], cost: 300, icon: 'gong', req: s => s.pads.hauler },
-  { id: 'market', name: '開闢烤肉市集', at: [6.0, 2.6], cost: 480, icon: 'market', req: s => s.pads.hauler },
+  { id: 'market', name: '開闢烤肉市集', at: [6.0, 1.9], cost: 480, icon: 'market', req: s => s.pads.hauler },
   { id: 'runner', name: '雇送肉工', at: [10.2, 4.0], cost: 1000, icon: 'runner', req: s => s.pads.market && s.sold >= 3 },
   { id: 'waiter', name: '雇跑堂', at: [12.2, 7.6], cost: 1700, icon: 'waiter', req: s => s.pads.runner },
-  { id: 'tower', name: '弩手瞭望台', at: [6.0, -1.3], cost: 220, cur: 'wood', icon: 'bow', req: s => s.pads.stoker && s.pads.hauler },
+  { id: 'tower', name: '弩手瞭望台', at: [6.0, -1.5], cost: 220, cur: 'wood', icon: 'bow', req: s => s.pads.stoker && s.pads.hauler },
   { id: 'cata', name: '冰磚投石機', at: [-5.6, -11.0], cost: 700, cur: 'wood', icon: 'cata', req: s => s.pads.tower },
   { id: 'butler', name: '管家小屋', at: [-5.0, 8.3], cost: 60000, icon: 'butler', req: s => s.pads.waiter },
 ];
 /* 可無限重複的踏板：大火鍋 */
 const POT = { id: 'pot', name: '大火鍋', at: [0, 5.9], base: 900, g: 3.4, icon: 'pot' };
+
+/* 主角的三種打法。cd=出手間隔倍率, dmg=單下倍率, reach=離巨獸多遠打得到 */
+const WEAPONS = [
+  { id: 'blade', name: '菜刀', icon: 'cleaver', cd: 1, dmg: 1, reach: 1.75, note: '貼身連砍，越砍越痛' },
+  { id: 'axe', name: '巨斧', icon: 'axe', cd: 1.7, dmg: 2.05, reach: 1.95, note: '一下很重，砍樹一次劈一片', req: s => s.pads.forest },
+  { id: 'gun', name: '獵槍', icon: 'gun', cd: 1.5, dmg: .34, reach: 7.4, note: '站遠遠開火，樹也能打', req: s => s.pads.gun },
+];
 
 /* 圖騰柱：吃木材的無限踏板，全員傷害往上疊 */
 const TOTEM = { id: 'totem', name: '圖騰柱', at: [3.0, 6.7], base: 320, g: 2.7, cur: 'wood', icon: 'totem' };
@@ -52,13 +60,16 @@ const TOTEM = { id: 'totem', name: '圖騰柱', at: [3.0, 6.7], base: 320, g: 2.
 const mul = v => '×' + (v < 10 ? v.toFixed(2) : fmt(v));
 const pct = v => '+' + Math.round((v - 1) * 100) + '%';
 const UPS = [
-  { id: 'dmg', tab: 0, name: '刀工', icon: 'cleaver', base: 14, g: 1.235, f: l => Math.pow(1.16, l) * Math.pow(1.6, Math.floor(l / 10)), show: mul, note: '每 10 級威力大跳一階' },
+  { id: 'dmg', tab: 0, name: '武藝', icon: 'cleaver', base: 14, g: 1.235, f: l => Math.pow(1.16, l) * Math.pow(1.6, Math.floor(l / 10)), show: mul, note: '每 10 級威力大跳一階' },
   { id: 'aspd', tab: 0, name: '手速', icon: 'speed', base: 45, g: 1.62, max: 15, f: l => Math.pow(1.05, l), show: pct },
   { id: 'bag', tab: 0, name: '疊肉高手', icon: 'bag', base: 25, g: 1.5, max: 25, f: l => .03 * l, show: v => '疊滿百片 +' + Math.round(v * 100) + '%', note: '背架沒有上限，疊越高新撿的肉越值錢' },
+  { id: 'combo', tab: 0, name: '連砍', icon: 'cleaver', base: 60, g: 1.7, max: 12, f: l => .3 + .06 * l, show: v => '菜刀最多 +' + Math.round(v * 100) + '%', note: '用菜刀連續砍，傷害一路往上疊' },
+  { id: 'multi', tab: 0, name: '霰彈', icon: 'gun', base: 260, g: 3.2, max: 5, f: l => 4 + l, show: v => '獵槍一次 ' + v + ' 發', req: s => s.pads.gun },
   { id: 'spd', tab: 0, name: '雪靴', icon: 'boot', base: 40, g: 1.7, max: 14, f: l => 1 + .045 * l, show: pct },
   { id: 'mag', tab: 0, name: '吸肉圍巾', icon: 'magnet', base: 35, g: 1.8, max: 10, f: l => 3.0 + .35 * l, show: v => v.toFixed(1) + ' 步' },
   { id: 'adm', tab: 1, name: '軍刀', icon: 'blade', base: 32, g: 1.235, f: l => Math.pow(1.16, l) * Math.pow(1.6, Math.floor(l / 10)), show: mul, note: '每 10 級換一種刀' },
   { id: 'acnt', tab: 1, name: '營帳', icon: 'tent', base: 80, g: 1.5, max: 26, f: l => 4 + l, show: v => v + ' 名' },
+  { id: 'agun', tab: 1, name: '獵槍隊', icon: 'gun', base: 260, g: 1.9, max: 10, f: l => l, show: v => v + ' 名', note: '讓隊員改拿獵槍，躲在後面開火', req: s => s.pads.gun },
   { id: 'ahp', tab: 1, name: '鍋蓋盾', icon: 'shield', base: 90, g: 2.3, max: 8, f: l => 2 + l, show: v => '撐 ' + v + ' 下' },
   { id: 'arate', tab: 1, name: '戰吼', icon: 'shout', base: 160, g: 1.95, max: 12, f: l => 1 + .06 * l, show: pct },
   { id: 'val', tab: 2, name: '祕製醃料', icon: 'spice', base: 70, g: 1.3, f: l => Math.pow(1.06, l) * Math.pow(1.25, Math.floor(l / 10)), show: mul, note: '肉更值錢，每 10 級再跳一階' },
@@ -69,6 +80,7 @@ const UPS = [
   { id: 'nmine', tab: 2, name: '加雇礦工', icon: 'miner', base: 220, g: 3.0, max: 4, f: l => 1 + l, show: v => v + ' 名', req: s => s.pads.miner },
   { id: 'nsmith', tab: 2, name: '加雇鐵匠', icon: 'smith', base: 900, g: 5, max: 2, f: l => 1 + l, show: v => v + ' 名', req: s => s.pads.smith },
   { id: 'ncour', tab: 2, name: '加雇送刀工', icon: 'courier', base: 700, g: 5, max: 2, f: l => 1 + l, show: v => v + ' 名', req: s => s.pads.courier },
+  { id: 'cleave', tab: 5, cur: 'wood', name: '重劈', icon: 'axe', base: 40, g: 1.8, max: 10, f: l => 1 + .06 * l, show: pct, note: '巨斧更重，每 2 級多劈一棵樹' },
   { id: 'axe', tab: 5, cur: 'wood', name: '利斧', icon: 'axe', base: 16, g: 1.25, f: l => Math.pow(1.08, l) * Math.pow(1.25, Math.floor(l / 10)), show: mul, note: '每根木頭更值錢' },
   { id: 'heat', tab: 5, cur: 'wood', name: '炭火淬刀', icon: 'fire', base: 40, g: 1.42, f: l => 1.3 * Math.pow(1.06, l), show: mul, note: '爐子有柴時，隊伍傷害加成' },
   { id: 'njack', tab: 5, cur: 'wood', name: '加雇伐木工', icon: 'jack', base: 70, g: 3.0, max: 5, f: l => 1 + l, show: v => v + ' 名', req: s => s.pads.jack },

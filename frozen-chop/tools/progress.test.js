@@ -12,3 +12,11 @@ test('還沒有林場時的舊進度讀得回來，也不會突然變難', () =>
   const s = new Sim(JSON.parse(JSON.stringify(old))); assert.equal(s.s.stage, 26); assert.equal(s.s.bone, 7); assert.equal(s.s.wood, 0); assert.equal(s.s.coin, 80); assert.equal(s.s.set.snd, false); assert.ok(s.s.adj > 1); const hpOld = 24 * 1.17 ** 8 * 1.36 ** 8 * 1.52 ** 10; assert.ok(Math.abs(s.b.max / s.s.adj / hpOld - 1) < 1e-6);
   assert.ok(s.padList().some(p => p.id === 'forest')); let sim = s; const bot = new Bot(sim); for (let t = 0; t < 900; t += 1 / 20) sim.step(1 / 20, bot.input(1 / 20)); assert.ok(sim.s.pads.forest && sim.s.pads.jack && sim.s.pads.stoker, '林場沒開起來'); assert.ok(sim.s.stage > 30, '卡住 ' + sim.s.stage); const again = new Sim(JSON.parse(JSON.stringify(sim.save()))); assert.equal(again.s.adj, sim.s.adj); assert.ok(Number.isFinite(again.wealth));
 });
+test('三種武器都打得到巨獸也砍得了樹，獵槍隊站在後面', () => {
+  for (const [w, r] of [['blade', 1.2], ['axe', 1.2], ['gun', 6]]) {
+    const s = new Sim(null); s.s.pads.forest = s.s.pads.gun = s.s.pads.stall = 1; s.s.stage = 30; s.s.up.agun = 3; s.load(s.s); s.s.wep = w; assert.equal(s.wep().id, w); s.p.z = -19 + 3 * s.b.size + r; const h = s.b.hp; for (let i = 0; i < 60; i++) s.step(1 / 30, { x: 0, z: 0 }); assert.ok(s.b.hp < h, w + ' 打不到');
+    s.p.x = s.p.px = -13.6; s.p.z = s.p.pz = -3; for (let i = 0; i < 120; i++) s.step(1 / 30, { x: 0, z: 0 }); assert.ok(s.logSum > 0, w + ' 砍不到樹');
+    for (let i = 0; i < 9; i++) s.addFighter(true); const d = (f) => { const q = s.slotPos(f); return Math.hypot(q[0], q[1] + 19); }; const g = s.fighters.filter(f => s.isGun(f)); assert.equal(g.length, 3); assert.ok(Math.min(...g.map(d)) > 7);
+  }
+  const s = new Sim(null); s.s.wep = 'gun'; assert.equal(s.wep().id, 'blade'); assert.equal(s.setWep('gun'), false);
+});

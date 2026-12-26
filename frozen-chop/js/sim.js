@@ -8,7 +8,7 @@ const angLerp = (a, b, t) => { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU;
 const upById = Object.fromEntries(UPS.map(u => [u.id, u])), perkById = Object.fromEntries(PERKS.map(u => [u.id, u])), padById = Object.fromEntries(PADS.map(u => [u.id, u]));
 
 function freshState() {
-  return { v: 1, meat: 0, coin: 0, wood: 0, bone: 0, totem: 0, adj: 1, stage: 0, hpFrac: 1, pads: {}, paid: {}, up: {}, perk: {}, pot: 0, stock: { ore: 0, fin: 0, ain: 0, blade: 0, tbl: 0, raw: 0, dish: 0, cnt: 0, cash: 0, fuel: 0 },
+  return { v: 1, meat: 0, coin: 0, wood: 0, bone: 0, totem: 0, wep: 'blade', adj: 1, stage: 0, hpFrac: 1, pads: {}, paid: {}, up: {}, perk: {}, pot: 0, stock: { ore: 0, fin: 0, ain: 0, blade: 0, tbl: 0, raw: 0, dish: 0, cnt: 0, cash: 0, fuel: 0 },
     fighters: 0, made: 0, sold: 0, kills: 0, camp: 0, best: 0, time: 0, earned: 0, bonesEver: 0, rate: { m: 0, c: 0, w: 0 }, set: { snd: true, auto: true }, seen: {}, t: 0 };
 }
 
@@ -18,7 +18,7 @@ class Sim {
     if (s.totem === undefined && s.stage > 8) { const o = s.stage; s = { ...s, adj: Math.pow(1.48 / 1.36, clampN(o - 8, 0, 8)) * Math.pow(1.66 / 1.52, clampN(o - 16, 0, 24)) * Math.pow(1.56 / 1.5, Math.max(0, o - 40)) }; } // 沒有林場的舊進度：補回血量調整的差距
     const f = freshState(); this.s = { ...f, ...s, stock: { ...f.stock, ...s.stock }, set: { ...f.set, ...s.set }, rate: { ...f.rate, ...s.rate } };
     this.time = 0; this.inAir = 0; this.bankPop = 0; this._c = null; this.pw = null; this.bowT = 0; this.items = []; this.logs = []; this.logAir = 0; this.inW = 0; this.flyers = []; this.hazards = []; this.fighters = []; this.workers = []; this.recruits = []; this.cust = []; this.shots = []; this.gone = [];
-    this.p = { x: 0, z: 1.2, vx: 0, vz: 0, rot: 0, swing: 0, swT: 0, stack: [], logs: [], hand: null, stun: 0, act: 0, payT: 0, walk: 0, full: 0, bump: 0, hurt: 0 };
+    this.p = { x: 0, z: 1.2, vx: 0, vz: 0, rot: 0, swing: 0, swT: 0, stack: [], logs: [], hand: null, stun: 0, act: 0, payT: 0, walk: 0, full: 0, bump: 0, hurt: 0, combo: 0, comT: 0, hits: 0 };
     this.frenzy = 0; this.gongCd = 0; this.hare = null; this.hareT = 70; this.recT = 0; this.custT = 0; this.cataT = 4; this.buyT = 0; this.furT = 0; this.griT = 0; this.sellT = 0; this.inM = 0; this.inC = 0; this.rateT = 0; this.built = {}; this.stallIn = false;
     this.trees = MAP.trees.map((q, i) => ({ x: q[0], z: q[1], i, big: i === MAP.trees.length - 1, st: 'up', t: 9, hp: 0, max: 0, shake: 0, dir: 0 })); for (const t of this.trees) t.hp = t.max = t.big ? 26 : 4;
     this.recalc(); this.spawnBeast(true); this.syncWorkers();
@@ -82,7 +82,7 @@ class Sim {
   }
   cols() { // 建築碰撞圓
     if (this.colN === Object.keys(this.s.pads).length && this._c) return this._c; const P = this.s.pads, M = MAP, o = [[...M.fire, 1.0], [...M.vein, 1.9]]; this.colN = Object.keys(P).length;
-    if (P.store) o.push([...M.store, 1.75]); if (P.furnace) o.push([...M.furnace, 1.45]); if (P.anvil) o.push([...M.anvil, .75], [M.rack[0] + .4, M.rack[1], .7]); if (P.table) o.push([M.table[0] - .7, M.table[1], .75], [M.table[0] + .7, M.table[1], .75]); if (P.stall) o.push([...M.stall, 1.25]); if (P.gong) o.push([...M.gong, .55]); if (P.cata) o.push([...M.cata, 1.1]); if (P.butler) o.push([...M.butler, 1.2]); if (P.forest) o.push([...M.shed, 1.15], [M.trees[M.trees.length - 1][0], M.trees[M.trees.length - 1][1], .85]); if (P.tower && P.jack) o.push([...M.totem, .5]); if (P.tower) o.push([M.tower[0], M.tower[1], .9]);
+    if (P.store) o.push([...M.store, 1.75]); if (P.furnace) o.push([...M.furnace, 1.45]); if (P.anvil) o.push([...M.anvil, .75], [M.rack[0] + .4, M.rack[1], .7]); if (P.table) o.push([M.table[0] - .7, M.table[1], .75], [M.table[0] + .7, M.table[1], .75]); if (P.stall) o.push([...M.stall, 1.25]); if (P.gong) o.push([...M.gong, .55]); if (P.cata) o.push([...M.cata, 1.1]); if (P.butler) o.push([...M.butler, 1.2]); if (P.gun) o.push([...M.gun, 1.0]); if (P.forest) o.push([...M.shed, 1.15], [M.trees[M.trees.length - 1][0], M.trees[M.trees.length - 1][1], .85]); if (P.tower && P.jack) o.push([...M.totem, .5]); if (P.tower) o.push([M.tower[0], M.tower[1], .9]);
     if (P.market) o.push([M.grill[0], M.grill[1], 1.25], [M.counter[0], M.counter[1] - .8, .75], [M.counter[0], M.counter[1] + .8, .75]); return this._c = o;
   }
   face(w, x, z, dt) { w.rot = angLerp(w.rot, Math.atan2(x - w.x, z - w.z), Math.min(1, dt * 10)); w.spd = 0; }
@@ -149,7 +149,8 @@ class Sim {
     const used = new Set(this.fighters.map(f => f.slot)); let sl = 0; while (used.has(sl)) sl++;
     const f = { slot: sl, x: 5, z: -8.6, rot: Math.PI, hp: this.st.ahp, max: this.st.ahp, st: now ? 'run' : 'gear', t: 0, walk: R() * 9, sw: 0, cd: R() * .8, c: R(), hit: 0, spd: 0 }; if (now) { const q = this.slotPos(f); f.x = q[0]; f.z = q[1] + 1; } this.fighters.push(f); return f;
   }
-  slotPos(f) { const b = this.b, row = f.slot < 11 ? 0 : f.slot < 22 ? 1 : 2, k = f.slot - row * 11, n = 11, o = ((k % 2 ? 1 : -1) * Math.ceil(k / 2)) / (n - 1) * 2, a = o * 1.32, s = b.size, r = 1 + row * .28; return [MAP.beast[0] + Math.sin(a) * (2.75 * s * r + .75), MAP.beast[1] + Math.cos(a) * (3.1 * s * r + .75)]; }
+  isGun(f) { return f.slot % 3 === 2 && Math.floor(f.slot / 3) < this.st.agun; }
+  slotPos(f) { if (this.isGun(f)) { const j = Math.floor(f.slot / 3), a = (j % 2 ? 1 : -1) * Math.ceil(j / 2) * .19, r = 3 * this.b.size + 4.6 + (j % 2) * .5; return [MAP.beast[0] + Math.sin(a) * r, MAP.beast[1] + Math.cos(a) * r]; } const b = this.b, row = f.slot < 11 ? 0 : f.slot < 22 ? 1 : 2, k = f.slot - row * 11, n = 11, o = ((k % 2 ? 1 : -1) * Math.ceil(k / 2)) / (n - 1) * 2, a = o * 1.32, s = b.size, r = 1 + row * .28; return [MAP.beast[0] + Math.sin(a) * (2.75 * s * r + .75), MAP.beast[1] + Math.cos(a) * (3.1 * s * r + .75)]; }
   stepArmy(dt) {
     const S = this.s.stock, fz = this.frenzy > 0 ? 1.8 : 1; this.recT -= dt; if (this.recT <= 0 && this.recruits.length < 6) { this.recT = 1.1; this.addRecruit(); }
     this.recruits.forEach((r, i) => { const tx = 5 + i * .95, d = tx - r.x; r.spd = 0; if (Math.abs(d) > .05) { const m = clamp(d, -3.6 * dt, 3.6 * dt); r.x += m; r.walk += Math.abs(m); r.spd = 3; r.rot = angLerp(r.rot, d < 0 ? -Math.PI / 2 : Math.PI / 2, dt * 8); } else r.rot = angLerp(r.rot, i ? -Math.PI / 2 : 0, dt * 8); });
@@ -161,7 +162,7 @@ class Sim {
       if (f.kx) { f.x += f.kx * dt; f.z += f.kz * dt; f.kx *= 1 - 6 * dt; f.kz *= 1 - 6 * dt; if (Math.abs(f.kx) + Math.abs(f.kz) < .4) f.kx = 0; }
       const q = b.st === 'on' ? this.slotPos(f) : [Math.sin(f.slot * 2.4) * (2 + f.slot * .14), -11 - (f.slot % 5) * .7], dx = q[0] - f.x, dz = q[1] - f.z, d = Math.hypot(dx, dz);
       if (d > .18) { const v = 3.7 * fz ** .4, m = Math.min(d, v * dt); f.x += dx / d * m; f.z += dz / d * m; f.walk += m; f.spd = v; f.rot = angLerp(f.rot, Math.atan2(dx, dz), Math.min(1, dt * 10)); }
-      else if (b.st === 'on') { f.rot = angLerp(f.rot, Math.atan2(MAP.beast[0] - f.x, MAP.beast[1] - f.z), Math.min(1, dt * 10)); f.cd -= dt * this.st.arate * fz; if (f.cd <= 0) { f.cd += BAL.armyT * (.9 + R() * .2); f.sw = 1; this.hurt(this.ad(), f.x, f.z, 1); } }
+      else if (b.st === 'on') { f.rot = angLerp(f.rot, Math.atan2(MAP.beast[0] - f.x, MAP.beast[1] - f.z), Math.min(1, dt * 10)); f.cd -= dt * this.st.arate * fz; if (f.cd <= 0) { const g = this.isGun(f); f.cd += BAL.armyT * (g ? 1.3 : 1) * (.9 + R() * .2); f.sw = 1; if (g) { const a = Math.atan2(f.x - MAP.beast[0], f.z - MAP.beast[1]); this.ev('bang', { x: f.x, z: f.z, tx: MAP.beast[0] + Math.sin(a) * 2.3 * b.size, ty: 1.6 + R() * 1.6, tz: MAP.beast[1] + Math.cos(a) * 2.8 * b.size, n: 1 }); } this.hurt(this.ad() * (g ? 1.45 : 1), f.x, f.z, 1); if (b.st !== 'on') break; } }
       else f.cheer = this.time;
     }
     this.s.fighters = this.fighters.length;
@@ -169,11 +170,11 @@ class Sim {
   /* ---- 巨獸 ---- */
   sliceVal() { return Math.min(1e290, this.b.info.val * this.st.meatMul); }
   spawnBeast(now) { const i = beastInfo(this.s.stage); this.b = { info: i, size: i.size, hp: i.hp * (now ? clamp(this.s.hpFrac, .02, 1) : 1), max: i.hp, acc: 0, st: now ? 'on' : 'enter', t: 0, z: now ? MAP.beast[1] : -36, cd: 4.5, flash: 0, punch: 0, atk: 0, lean: 0, step: 0, name: i.name }; this.hazards = []; this.ev(now ? 'beastNow' : 'beastIn', i); }
-  hurt(d, x, z, kind) {
+  hurt(d, x, z, kind, far) {
     const b = this.b; if (b.st !== 'on') return; let cr = false; if (this.s.pads.market && R() < this.st.crit) { d *= 3; cr = true; }
     b.hp -= d; b.flash = 1; b.punch = Math.min(1, b.punch + (kind === 0 ? .8 : .25)); b.lean = clamp((MAP.beast[0] - x) * .1, -.5, .5);
     b.acc += Math.min(d, b.max) / b.max * b.info.n; const c = Math.min(Math.floor(b.acc), 14); if (b.acc >= 1) { const v = Math.floor(b.acc) * this.sliceVal() / c; b.acc -= Math.floor(b.acc); for (let i = 0; i < c; i++) this.dropSlice(x, z, v, kind); }
-    this.ev('hit', { d, x, z, kind, cr }); if (b.hp <= 0) this.killBeast();
+    this.ev('hit', { d, x, z, kind, cr, far }); if (b.hp <= 0) this.killBeast();
   }
   dropSlice(x, z, v, kind) {
     const s = this.b.size, a = Math.atan2(x - MAP.beast[0], z - MAP.beast[1]) + (R() - .5) * .9, sx = MAP.beast[0] + Math.sin(a) * 2.2 * s, sz = MAP.beast[1] + Math.cos(a) * 2.7 * s, sp = 2.2 + R() * 3.0;
@@ -224,17 +225,29 @@ class Sim {
     for (const c of this.cols()) { const d = dist(p.x, p.z, c[0], c[1]), q = c[2] + r; if (d < q && d > .001) { p.x = c[0] + (p.x - c[0]) / d * q; p.z = c[1] + (p.z - c[1]) / d * q; } }
     if (this.b.st !== 'dead') { const s = this.b.size, ex = (p.x - MAP.beast[0]) / (2.5 * s + .3), ez = (p.z - MAP.beast[1]) / (3.0 * s + .3), d = Math.hypot(ex, ez); if (d < 1 && d > .01) { p.x = MAP.beast[0] + ex / d * (2.5 * s + .3); p.z = MAP.beast[1] + ez / d * (3.0 * s + .3); } }
   }
+  /* ---- 武器 ---- */
+  weps() { return WEAPONS.filter(q => !q.req || q.req(this.s)); }
+  wep() { const l = this.weps(); return l.find(q => q.id === this.s.wep) || l[0]; }
+  setWep(id) { const q = this.weps().find(k => k.id === id); if (!q || q === this.wep()) return false; this.s.wep = id; this.p.combo = 0; this.p.swT = 0; this.ev('wep', q); return true; }
+  power(W) { const p = this.p, st = this.st; return W.dmg * (W.id === 'blade' ? 1 + Math.min(1, p.combo / 24) * st.combo : W.id === 'axe' ? st.cleave : st.multi); }
   bagCap() { return Infinity; } logCap() { return Infinity; } /* 自己的背架沒有上限 */ handCap() { return 6 + this.lv('bag'); }
   stepPlayer(dt, inp) {
     const p = this.p, S = this.s.stock, P = this.s.pads, M = MAP; p.px = p.x; p.pz = p.z; p.stun = Math.max(0, p.stun - dt); p.safe = Math.max(0, (p.safe || 0) - dt); p.hurt = Math.max(0, p.hurt - dt * 2); p.bump = Math.max(0, p.bump - dt * 5); p.full = Math.max(0, p.full - dt);
     let mg = Math.min(1, Math.hypot(inp.x, inp.z)); const v = p.stun > 0 ? 0 : 4.7 * this.st.spd * mg, l = Math.hypot(inp.x, inp.z) || 1, tx = inp.x / l * v, tz = inp.z / l * v, k = 1 - Math.exp(-dt * 14); p.vx += (tx - p.vx) * k; p.vz += (tz - p.vz) * k;
     p.x += p.vx * dt; p.z += p.vz * dt; this.clampPlayer(p); p.walk += Math.hypot(p.vx, p.vz) * dt; const moving = mg > .12 && p.stun <= 0; if (moving) p.rot = angLerp(p.rot, Math.atan2(inp.x, inp.z), Math.min(1, dt * 14));
     /* 揮刀 */
-    const b = this.b, s = b.size, ex = (p.x - M.beast[0]) / (2.5 * s + 1.75), ez = (p.z - M.beast[1]) / (3.0 * s + 1.75), near = b.st === 'on' && ex * ex + ez * ez < 1; p.near = near;
-    p.swT += dt * this.st.aspd * (this.frenzy > 0 ? 1.8 : 1); p.swing = Math.max(0, p.swing - dt * 4.2 * this.st.aspd ** .5);
-    if (near && p.stun <= 0) { if (!moving) p.rot = angLerp(p.rot, Math.atan2(M.beast[0] - p.x, M.beast[1] - p.z), Math.min(1, dt * 12)); if (p.swT >= BAL.chop) { p.swT = 0; p.swing = 1; this.hurt(this.st.pd, p.x, p.z, 0); } }
+    const b = this.b, s = b.size, W = this.wep(), gun = W.id === 'gun', cdW = BAL.chop * W.cd, ex = (p.x - M.beast[0]) / (2.5 * s + W.reach), ez = (p.z - M.beast[1]) / (3.0 * s + W.reach), near = b.st === 'on' && ex * ex + ez * ez < 1; p.near = near;
+    p.swT += dt * this.st.aspd * (this.frenzy > 0 ? 1.8 : 1); p.swing = Math.max(0, p.swing - dt * (gun ? 5.5 : W.id === 'axe' ? 3 : 4.2) * this.st.aspd ** .5); p.comT -= dt; if (p.comT <= 0) p.combo = 0;
+    const face = (x, z) => !gun || Math.cos(p.rot - Math.atan2(x - p.x, z - p.z)) > .94; // 槍口轉到位才開火
+    p.aim = null; if (near && p.stun <= 0) { p.aim = 'beast'; if (!moving || gun) p.rot = angLerp(p.rot, Math.atan2(M.beast[0] - p.x, M.beast[1] - p.z), Math.min(1, dt * (gun ? 22 : 12))); if (p.swT >= cdW && face(M.beast[0], M.beast[1])) { p.swT = 0; p.swing = 1; p.hits++; const pw = this.power(W); if (W.id === 'blade') { p.combo++; p.comT = 1.5; } const a = Math.atan2(p.x - M.beast[0], p.z - M.beast[1]), hx = M.beast[0] + Math.sin(a) * 2.4 * s, hz = M.beast[1] + Math.cos(a) * 2.9 * s; if (gun) this.ev('bang', { x: p.x, z: p.z, tx: hx, ty: 2.1 * s, tz: hz, n: this.st.multi, me: 1 }); else if (W.id === 'axe' && p.hits % 4 === 0) { b.cd = Math.max(b.cd, .3) + .7; this.ev('heavy', { x: hx, z: hz }); } this.hurt(this.st.pd * pw, p.x, p.z, 0, gun ? { hx, hz } : null); } }
     /* 砍樹 */
-    if (P.forest && !near && p.x < M.westX && p.stun <= 0) { let b = null, bd = 9; for (const t of this.trees) if (t.st === 'up' && t.hp > 0) { const d = dist(p.x, p.z, t.x, t.z) - (t.big ? .7 : 0); if (d < bd) { bd = d; b = t; } } if (b && bd < 1.45) { p.near = true; if (!moving) p.rot = angLerp(p.rot, Math.atan2(b.x - p.x, b.z - p.z), Math.min(1, dt * 12)); if (p.swT >= BAL.chop) { p.swT = 0; p.swing = 1; const n = this.chopTree(b, p), v = this.logVal(); for (let i = 0; i < n; i++) this.dropLog(b, p, v); } } }
+    if (P.forest && !near && p.x < M.westX && p.stun <= 0) {
+      const L = []; for (const t of this.trees) if (t.st === 'up' && t.hp > 0) { const d = dist(p.x, p.z, t.x, t.z) - (t.big ? .7 : 0); if (d < (gun ? 4.8 : 2.7)) L.push([d, t]); } L.sort((q, r) => q[0] - r[0]);
+      if (L.length && L[0][0] < (gun ? 4.8 : 1.45)) {
+        const t0 = L[0][1]; p.near = true; p.aim = 'tree'; if (!moving || gun) p.rot = angLerp(p.rot, Math.atan2(t0.x - p.x, t0.z - p.z), Math.min(1, dt * (gun ? 22 : 12)));
+        if (p.swT >= cdW && face(t0.x, t0.z)) { p.swT = 0; p.swing = 1; const big = W.id === 'axe', k = big ? 1 + Math.floor(this.lv('cleave') / 2) : 1, v = this.logVal(); if (gun) this.ev('bang', { x: p.x, z: p.z, tx: t0.x, ty: 1.3, tz: t0.z, n: this.st.multi, me: 1 }); for (const [, t] of L.slice(0, k)) for (let h = 0; h < (big ? 2 : gun ? 1 + Math.floor(this.st.multi / 3) : 1) && t.hp > 0; h++) { const n = this.chopTree(t, p); for (let i = 0; i < n; i++) this.dropLog(t, p, v); } }
+      }
+    }
     /* 站點動作：一次搬一件，間隔很短 */
     p.act -= dt; const at = (q, r) => dist(p.x, p.z, q[0], q[1]) < r, H = p.hand, top = [p.x, 1.2, p.z], cap = this.handCap(), quick = Math.max(.028, .075 - p.stack.length * .0006);
     p.mine = false;
@@ -322,7 +335,7 @@ class Sim {
   /* ---- 目標指引 ---- */
   goal() {
     const s = this.s, P = s.pads, S = s.stock, p = this.p, M = MAP, W = this.wealth; const out = (x, z, txt, k) => ({ x, z, txt, k });
-    const F = [M.beast[0] + clamp(p.x * .3, -1, 1), M.beast[1] + 3 * this.b.size + 1.1];
+    const F = [M.beast[0] + clamp(p.x * .3, -1, 1), M.beast[1] + 3 * this.b.size + (this.wep().id === 'gun' ? 5.6 : 1.1)];
     const chop = (txt) => { let b = null, bd = 9; if (this.b.st !== 'on' || p.stack.length < this.bagCap() * .9) for (const it of this.items) if (it.rest && !it.fly) { const d = dist(p.x, p.z, it.x, it.z); if (d < bd) { bd = d; b = it; } } if (b && this.items.length > 7 && p.stack.length < this.bagCap()) return out(b.x, b.z, txt, 'item'); return out(F[0], F[1], txt, 'beast'); };
     if (P.table && s.made < 1 || (P.table && !P.miner && S.tbl === 0 && this.fighters.length === 0)) {
       if (p.hand) { const k = p.hand.k; if (k === 'ore') return p.hand.n >= 3 || S.ore ? out(...M.furIn, '把冰鐵礦丟進熔爐', 'w') : out(M.vein[0] + 2.1, M.vein[1] - .9, '敲冰鐵礦', 'm'); if (k === 'ingot') return out(...M.anvIn, '把鐵錠放上鐵砧', 'w'); if (k === 'blade') return out(...M.tblIn, '把菜刀送到招募桌', 'w'); }
