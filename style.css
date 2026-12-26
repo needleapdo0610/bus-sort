@@ -2,10 +2,12 @@
 :root {
   color-scheme: light; --ink: #27304a; --page: #dcd8e4; --bubble: #27304a; --panel: #fff; --panel-text: #27304a; --panel-soft: #535b6e; --plain: #e6eaf4; --plain-edge: #bcc4d8;
   --button: linear-gradient(#7fd3ff, #3fa9f5 55%, #2d92e6); --button-rim: #fff; --button-base: #c9c2d8; --count-edge: #4d7510; --count-track: #6d9a22; --sky: linear-gradient(#8fdcff, #c4ecc0 55%, #a9d233); --star: #b86e00;
+  --tip-bg: linear-gradient(#fffdf6, #f1eee4); --tip-text: #27304a;
 }
 :root[data-theme="dark"] {
   color-scheme: dark; --page: #20233a; --bubble: #4b5580; --panel: #2c3150; --panel-text: #f1f3ff; --panel-soft: #c3cae6; --plain: #444c74; --plain-edge: #1f2440;
   --button: linear-gradient(#4b8fd0, #2f6bb2 55%, #26599a); --button-rim: #aab3d2; --button-base: #12142a; --count-edge: #14301c; --count-track: #1b3d25; --sky: linear-gradient(#1b2350, #26415a 55%, #234a2f); --star: #ffd23f;
+  --tip-bg: linear-gradient(#3a4166, #2c3150); --tip-text: #f1f3ff;
 }
 [data-theme="dark"] .moon, :root:not([data-theme="dark"]) .sun { display: none; }
 html, body {
@@ -50,8 +52,9 @@ button { font: inherit; color: inherit; border: 0; touch-action: manipulation; }
 #tier[data-tier="3"] { background: #c02b3a; }
 #tip {
   position: absolute; left: 12px; right: 12px; bottom: calc(max(18px, env(safe-area-inset-bottom)) + 92px);
-  padding: 7px 12px; border-radius: 14px; background: var(--bubble); color: #fff; text-align: center; font-size: 14px; font-weight: 600;
-  pointer-events: none;
+  padding: 7px 12px; border-radius: 16px; text-align: center; font-size: 14px; font-weight: 700; pointer-events: none;
+  background: var(--tip-bg); color: var(--tip-text); border: 3px solid var(--button-rim);
+  box-shadow: 0 4px 0 var(--button-base), 0 7px 10px rgba(60, 55, 100, .22);
 }
 #tools {
   position: absolute; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;

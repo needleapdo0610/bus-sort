@@ -504,8 +504,8 @@ function traceYard(ctx, width, top, bottom) {
 const SCENERY = {
   light: {
     grass: ['#b9dc3f', '#a9d233'], dot: '#f6ffe0', tuft: '#7fb021', rim: 'rgba(95,130,20,.5)', road: '#8b8a9e', edge: '#fdfcff', slot: '#6d7187',
-    lot: ['#efedf6', '#d9d5e2'], kerb: '#fff6ea', kerbShade: '#77768c',
-    paving: 'rgba(120,112,160,.09)', poolLight: 'rgba(255,255,255,.55)', poolEdge: 'rgba(90,82,130,.07)', lotLine: 'rgba(255,255,255,.9)',
+    lot: ['#d9dce6', '#c6cad7'], kerb: '#fff6ea', kerbShade: '#77768c',
+    paving: 'rgba(255,255,255,.5)', poolLight: 'rgba(255,255,255,.45)', poolEdge: 'rgba(60,64,100,.12)', lotLine: 'rgba(255,255,255,.95)',
     carShadow: 'rgba(52,44,110,.32)',
   },
   dark: {
@@ -516,7 +516,7 @@ const SCENERY = {
   },
 };
 
-export function paintField(ctx, { width, height, ring, roads, yardTop, lotTop, theme }) {
+export function paintField(ctx, { width, height, ring, roads, yardTop, lotTop, lotBottom = height, theme }) {
   const look = SCENERY[theme];
   const grass = gradient(ctx, 0, 0, 0, lotTop, ...look.grass);
   ctx.fillStyle = grass;
@@ -577,7 +577,7 @@ export function paintField(ctx, { width, height, ring, roads, yardTop, lotTop, t
 
   ctx.fillStyle = gradient(ctx, 0, lotTop, 0, height, ...look.lot);
   ctx.fillRect(0, lotTop, width, height - lotTop);
-  paintPaving(ctx, width, lotTop, height, look);
+  paintPaving(ctx, width, lotTop, height, lotBottom, look);
   ctx.fillStyle = look.kerbShade;
   ctx.fillRect(0, lotTop - 3, width, 3);
   ctx.fillStyle = look.kerb;
@@ -587,7 +587,7 @@ export function paintField(ctx, { width, height, ring, roads, yardTop, lotTop, t
 }
 
 // The car park under the buses: soft paving with a light pool in the middle and a painted border, so it belongs with the road above.
-function paintPaving(ctx, width, top, bottom, look) {
+function paintPaving(ctx, width, top, bottom, edge, look) {
   const tile = 26;
   ctx.save();
   ctx.beginPath();
@@ -620,7 +620,7 @@ function paintPaving(ctx, width, top, bottom, look) {
   ctx.strokeStyle = look.lotLine;
   ctx.lineWidth = 2.5;
   ctx.beginPath();
-  ctx.roundRect(10, top + 14, width - 20, bottom - top + 40, 18);
+  ctx.roundRect(10, top + 14, width - 20, Math.max(40, edge - top - 18), 18);
   ctx.stroke();
   ctx.restore();
 }
