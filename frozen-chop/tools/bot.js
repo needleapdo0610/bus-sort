@@ -9,6 +9,7 @@ class Bot{constructor(sim,o={}){this.s=sim;this.o=o;this.buyT=0;this.stuck=0;}
   // 閃避危險圈
   if(this.o.dodge!==false)for(const h of s.hazards)if(!h.done&&h.T-h.t<.9){const q=Math.hypot(p.x-h.x,p.z-h.z);if(q<h.r+.3){return{x:(p.x-h.x)/(q||1),z:(p.z-h.z)/(q||1)+.3}}}
   const near=g.k==='beast'?.25:g.k==='item'?.3:.35;let x=0,z=0;if(d>near){x=dx/d;z=dz/d;if(a===b)for(const c of s.cols()){const q=Math.hypot(p.x-c[0],p.z-c[1]);if(q<c[2]+.7&&d>c[2]*.6){const nx=(p.x-c[0])/q,nz=(p.z-c[1])/q;if(x*nx+z*nz<-.2){const sd=(x*nz-z*nx)>0?1:-1;x=nz*sd+nx*.2;z=-nx*sd+nz*.2}}}}
+  if(s.s.pick&&s.s.offer)s.takeBoon(s.s.offer[0]);
   this.buyT-=dt;if(this.buyT<0&&s.s.pads.stall){this.buyT=this.o.buy||6;for(const cur of['meat','coin','wood'])for(let k=0;k<6;k++){let b=null,bc=s.has(cur)*(cur==='meat'?.5:.8);for(const u of UPS)if((u.cur||'meat')===cur&&s.canUp(u)){const w={dmg:1,adm:1.2,val:.8,acnt:.8}[u.id]||.5;const c=s.cost(u);if(c<s.has(cur)*.6&&c/w<bc){bc=c/w;b=u}}if(b)s.buy(b);else break}}
   return{x,z}}}
 module.exports={Bot,...X};
