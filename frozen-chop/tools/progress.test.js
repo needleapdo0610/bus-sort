@@ -56,3 +56,14 @@ test('補給：扣銀魚、有冷卻、立刻有效果，管家會留一份錢',
   assert.ok(s.supply('feast')); assert.ok(s.frenzy > 14); assert.ok(s.supply('ad')); assert.ok(s.rush > 20); s.s.coin = 0; s.supCd = {}; assert.equal(s.supply('feast'), false);
   s.s.set.auto = true; s.s.coin = 5e4; for (let i = 0; i < 300; i++) s.step(1 / 30, { x: 0, z: 0 }); assert.ok(s.s.coin >= s.supCost(SUPPLY[3]) * .7, '管家沒留 ' + s.s.coin);
 });
+test('市集：釣魚、拉竿兩倍、釣魚工、菜單、轉盤都會動', () => {
+  const ev = []; const s = new Sim(null, (e, d) => ev.push([e, d])); for (const p of PADS) s.s.pads[p.id] = 1; s.s.pads.fisher = 0; s.s.set.auto = false; s.s.coin = 1e6; s.s.rate.c = 100; s.load(s.s); const put = (x, z, n) => { for (let i = 0; i < n * 30; i++) { s.p.x = s.p.px = x; s.p.z = s.p.pz = z; s.b.cd = 9; s.step(1 / 30, { x: 0, z: 0 }); } };
+  const fish = () => ev.filter(q => q[0] === 'fish'); put(12.4, 7.1, 20); const n = fish().length; assert.ok(n >= 3, '只釣到 ' + n); s.fs.st = 2; s.fs.t = .9; assert.ok(s.act()); assert.ok(fish().pop()[1].good); assert.ok(s.fishN() > 0 && s.st.coinMul > 1);
+  put(0, 0, 20); assert.equal(fish().length, n + 1); s.s.pads.fisher = 1; put(0, 0, 15); assert.ok(fish().length > n + 1); const v = s.dishVal(), m = s.padList().find(q => q.id === 'menu'); s.finishPad(m); assert.equal(s.s.menu, 1); assert.ok(s.dishVal() > v);
+  for (let k = 0; k < 24; k++) { put(15.2, -2.3, .1); const c = s.s.coin; assert.ok(s.act(), '轉不動'); assert.ok(s.s.coin < c); put(15.2, -2.3, 3.4); s.wh.cd = 0; } const P = ev.filter(q => q[0] === 'prize'); assert.equal(P.length, 24); assert.ok(new Set(P.map(q => q[1].id)).size >= 4);
+  const o = new Sim(JSON.parse(JSON.stringify(s.save()))); assert.equal(o.s.menu, 1); assert.equal(o.fishN(), s.fishN());
+});
+test('獸王殺傷力慢慢變高，不是指數；血量可以一直升', () => {
+  const { beastPow } = require('./bot.js'); const P = [4, 24, 49, 99, 199].map(q => beastPow(q)); for (let i = 1; i < 5; i++) assert.ok(P[i] > P[i - 1]); assert.ok(P[0] < 1.15 && P[3] < 5.5 && P[4] / P[3] < 2.4); assert.ok(beastPow(48, 0, false) < beastPow(49));
+  const s = new Sim(null); for (const p of PADS) s.s.pads[p.id] = 1; s.s.set.auto = false; s.s.stage = 99; s.s.up.ahp = 20; s.load(s.s); const f = s.addFighter(true); f.st = 'run'; s.hitFighter(f, {}); assert.ok(f.max === 22 && f.hp < 18 && f.hp > 15);
+});

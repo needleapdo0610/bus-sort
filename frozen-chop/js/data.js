@@ -14,7 +14,7 @@ const MAP = {
   gateZ: -7, gateX: 3.0, campX: 7.4, campZ: 14, fieldX: 9.5, fieldZ: -24, eastX: 7.5, eastZ0: 0.4, eastZ1: 4.8, mktX: 19.5, mktZ0: -5.5, mktZ1: 10,
   beast: [0, -19], vein: [-5.4, 12.2], furnace: [0.1, 12], furIn: [-1.7, 10.6], furOut: [2.3, 10.7], anvil: [5.3, 8.2], anvIn: [4.0, 8.9], rack: [5.6, 5.2], table: [5.0, -6.3], tblIn: [5.0, -4.7],
   store: [-5.6, -4.6], storeIn: [-3.7, -3.2], stall: [-6.0, 4.6], stallIn: [-4.2, 4.9], fire: [0, 3.4], gong: [2.7, -2.6], cata: [-6.6, -9.2], butler: [-5.9, 8.4], gun: [5.9, 12.5], tower: [7.4, -7.2],
-  grill: [11.6, -1.8], grillIn: [10.0, 0.0], grillOut: [13.3, -0.6], counter: [15.6, 3.2], cntIn: [14.2, 3.0], cash: [14.0, 5.6], queue: [17.4, 3.2],
+  grill: [11.6, -1.8], grillIn: [10.0, 0.0], grillOut: [13.3, -0.6], counter: [15.6, 3.2], cntIn: [14.2, 3.0], cash: [14.0, 5.6], queue: [17.4, 3.2], pond: [10.6, 7.7], wheel: [15.2, -4.3], wheelIn: [15.2, -1.8],
   /* 南邊商店街：櫃台一字排開，客人從鏡頭這邊來 */
   southZ: 14.4, gateSX: 2.7, gateSW: 1.1, stX0: -11.6, stX1: 17, stZ1: 26.4, shopZ: 19.2, bank: [-1.5, 15.25], light: [-10.9, 17.4],
   /* 西邊林場 */
@@ -48,6 +48,9 @@ const PADS = [
   { id: 'market', name: '開闢烤肉市集', desc: '把肉烤來賣，賺銀魚幣', at: [6.0, 1.9], cost: 480, icon: 'market', req: s => s.pads.hauler },
   { id: 'runner', name: '雇送肉工', desc: '自動把肉送上烤架', at: [10.2, 4.0], cost: 1000, icon: 'runner', req: s => s.pads.market && s.sold >= 3 },
   { id: 'waiter', name: '雇跑堂', desc: '自動上菜、收錢', at: [12.2, 7.6], cost: 1700, icon: 'waiter', req: s => s.pads.runner },
+  { id: 'pond', name: '冰釣池', desc: '站在池邊釣魚，釣到換銀魚', at: [10.7, 7.4], cost: 600, cur: 'coin', icon: 'fish', req: s => s.pads.waiter },
+  { id: 'wheel', name: '獎品轉盤', desc: '花銀魚轉一次，每格都有獎', at: [15.2, -1.9], cost: 1500, cur: 'coin', icon: 'wheel', req: s => s.pads.pond },
+  { id: 'fisher', name: '雇釣魚工', desc: '自動幫你釣魚', at: [10.4, 4.9], cost: 3500, cur: 'coin', icon: 'fisher', req: s => s.pads.wheel },
   { id: 'tower', name: '弩手瞭望台', desc: '弩手自動射巨獸', at: [6.0, -1.5], cost: 220, cur: 'wood', icon: 'bow', req: s => s.pads.stoker && s.pads.hauler },
   { id: 'cata', name: '冰磚投石機', desc: '定時對巨獸砸冰磚', at: [-5.6, -11.0], cost: 700, cur: 'wood', icon: 'cata', req: s => s.pads.tower },
   { id: 'butler', name: '管家小屋', desc: '自動幫你買升級', at: [-5.0, 8.3], cost: 5000, icon: 'butler', req: s => s.pads.waiter },
@@ -65,7 +68,7 @@ const SHOPS = [
 const QUESTS = {
   kill: { t: n => `打倒 ${n} 隻巨獸`, icon: 'cleaver', n: 6, g: .08 }, boss: { t: n => `打倒 ${n} 隻獸王`, icon: 'bone', n: 1, g: .05 }, slice: { t: n => `親手撿 ${n} 片肉`, icon: 'meat', n: 120, g: .08 },
   rage: { t: n => `放 ${n} 次大招`, icon: 'fire', n: 3, g: .08 }, up: { t: n => `買 ${n} 次升級`, icon: 'up', n: 12, g: .1 }, hare: { t: () => '抓到金毛雪兔', icon: 'coin', n: 1, g: 0, req: s => s.pads.table },
-  tree: { t: n => `砍倒 ${n} 棵樹`, icon: 'tree', n: 6, g: .06, req: s => s.pads.forest }, sale: { t: n => `賣出 ${n} 份商品`, icon: 'shop', n: 60, g: .15, req: s => s.pads.street }, shop: { t: n => `店鋪擴店 ${n} 次`, icon: 'market', n: 3, g: .06, req: s => s.shop[0].h }, cash: { t: n => `親手收 ${n} 疊錢`, icon: 'coin', n: 40, g: .06, req: s => s.pads.street }, vip: { t: n => `招待 ${n} 位貴客`, icon: 'crown', n: 1, g: .04, req: s => s.shop[0].h },
+  tree: { t: n => `砍倒 ${n} 棵樹`, icon: 'tree', n: 6, g: .06, req: s => s.pads.forest }, sale: { t: n => `賣出 ${n} 份商品`, icon: 'shop', n: 60, g: .15, req: s => s.pads.street }, shop: { t: n => `店鋪擴店 ${n} 次`, icon: 'market', n: 3, g: .06, req: s => s.shop[0].h }, cash: { t: n => `親手收 ${n} 疊錢`, icon: 'coin', n: 40, g: .06, req: s => s.pads.street }, fish: { t: n => `釣到 ${n} 條魚`, icon: 'fish', n: 8, g: .06, req: s => s.pads.pond }, vip: { t: n => `招待 ${n} 位貴客`, icon: 'crown', n: 1, g: .04, req: s => s.shop[0].h },
 };
 /* 升階獎勵：三選一，可以一直疊，搬營地也帶著走 */
 const BOONS = [
@@ -88,6 +91,18 @@ const CAMPS = [
 ];
 const SHOPC = [.4, 4.6]; // 擴店的價格曲線
 const shopMul = l => 1 + .18 * Math.pow(l, 1.2) + .5 * Math.floor(l / 5);
+/* 市集菜單：一直加新菜色，每加一道市集就賣更貴 */
+const MENU = [['炭烤肉串', 'dish'], ['香辣肉排', 'steak'], ['銀魚燒', 'fcake'], ['起司火鍋', 'pot'], ['雪蟹拼盤', 'crab'], ['極光蛋糕', 'cake']], MPRE = ['', '特級', '黃金', '傳說', '夢幻', '神仙'];
+const MENUP = { id: 'menu', at: [14.0, 7.5], base: 400, c: [.6, 4.2], cur: 'coin', f: grow(.5, 1.25) };
+const menuName = l => (MPRE[Math.min(5, Math.floor(l / 6))] || '') + MENU[l % 6][0] + (l >= 36 ? ' ' + (Math.floor(l / 6) - 4) + ' 代' : '');
+/* 冰釣池的魚。w=出現機率, sec=值幾秒的銀魚收入, base=最低價, kg=重量 */
+const FISH = [
+  { name: '小銀魚', col: 0xbfd8f5, w: 40, sec: .3, base: 6, kg: .3, s: .8 }, { name: '胖胖魚', col: 0xffc65c, w: 22, sec: .5, base: 10, kg: 1.2, s: 1 }, { name: '紅尾魚', col: 0xff7a66, w: 14, sec: .8, base: 16, kg: 2, s: 1.05 }, { name: '條紋魚', col: 0x5fd6a6, w: 10, sec: 1.2, base: 24, kg: 3.5, s: 1.15 },
+  { name: '燈籠魚', col: 0xb78cf0, w: 6, sec: 2, base: 40, kg: 5, s: 1.25 }, { name: '冰晶魚', col: 0x6fe6ff, w: 4, sec: 3.5, base: 70, kg: 8, s: 1.4 }, { name: '黃金魚', col: 0xffd23c, w: 2.5, sec: 6, base: 120, kg: 12, s: 1.5 }, { name: '小鯨魚', col: 0x4f7fe0, w: 1.5, sec: 11, base: 220, kg: 60, s: 2 } ];
+/* 轉盤八格，機率一樣，每格都有獎 */
+const WHEEL = [
+  { id: 'bag', name: '一袋銀魚', icon: 'coin', col: 0x7fc4ff }, { id: 'meat', name: '一車肉', icon: 'meat', col: 0xff8a7a }, { id: 'might', name: '全隊攻擊 ×1.5', icon: 'cleaver', col: 0xffc65c }, { id: 'wood', name: '一車木材', icon: 'log', col: 0x7fd6b0 },
+  { id: 'jack', name: '大獎！滿滿銀魚', icon: 'crown', col: 0xffe27a }, { id: 'feast', name: '全員大餐', icon: 'pot', col: 0xd2a6f5 }, { id: 'bone', name: '獸骨', icon: 'bone', col: 0xfff3dc }, { id: 'rush', name: '客人湧進來', icon: 'shout', col: 0xff9fc0 } ];
 /* 可無限重複的踏板：大火鍋 */
 const POT = { id: 'pot', name: '大火鍋', at: [0, 5.9], base: 900, c: [.6, 3.8], icon: 'pot', f: grow(.15, 1.2), fc: grow(.08, 1.2) };
 
@@ -117,7 +132,7 @@ const UPS = [
   { id: 'adm', tab: 1, name: '軍刀', eff: '提高隊員攻擊力', desc: '全隊每個人都算', icon: 'blade', base: 32, c: [.15, 3.8], f: grow(.16), show: mul },
   { id: 'acnt', tab: 1, name: '營帳', eff: '增加隊員上限', desc: '隊伍能帶更多人', icon: 'tent', base: 80, g: 1.5, max: 26, f: l => 4 + l, show: v => v + ' 名' },
   { id: 'agun', tab: 1, name: '獵槍隊', eff: '增加獵槍隊員', desc: '站在後面遠遠打', icon: 'gun', base: 260, g: 1.9, max: 10, f: l => l, show: v => v + ' 名', req: s => s.pads.gun },
-  { id: 'ahp', tab: 1, name: '鍋蓋盾', eff: '提高隊員血量', desc: '能多撐幾下才倒', icon: 'shield', base: 90, g: 2.3, max: 8, f: l => 2 + l, show: v => '撐 ' + v + ' 下' },
+  { id: 'ahp', tab: 1, name: '鍋蓋盾', eff: '提高隊員血量', desc: '巨獸越打越痛，血多才撐得住', icon: 'shield', base: 90, c: [1.1, 3.1], f: l => 2 + l, show: v => v + ' 滴血' },
   { id: 'arate', tab: 1, name: '戰吼', eff: '提高隊員攻擊速度', desc: '全隊每個人都算', icon: 'shout', base: 160, g: 1.95, max: 12, f: l => 1 + .06 * l, show: pct },
   { id: 'val', tab: 2, name: '祕製醃料', eff: '提高肉價', desc: '每片肉都更值錢', icon: 'spice', base: 70, c: [.2, 4], f: grow(.05), show: mul },
   { id: 'wspd', tab: 2, name: '工人溜冰鞋', eff: '提高工人速度', desc: '所有工人走路和做事都算', icon: 'skate', base: 110, g: 1.62, max: 16, f: l => 1 + .055 * l, show: pct },
@@ -137,6 +152,7 @@ const UPS = [
   { id: 'gspd', tab: 3, cur: 'coin', name: '大烤架', eff: '提高烤肉速度', desc: '市集烤肉和出菜更快', req: s => s.pads.market, icon: 'fire', base: 15, g: 1.55, max: 15, f: l => 1 + .14 * l, show: pct },
   { id: 'nserve', tab: 3, cur: 'coin', name: '加雇市集人手', eff: '增加市集員工', desc: '一組是送肉工和跑堂各一名', icon: 'waiter', base: 60, g: 4, max: 3, f: l => 1 + l, show: v => v + ' 組', req: s => s.pads.waiter },
   { id: 'lure', tab: 3, cur: 'coin', name: '叫賣大聲公', eff: '提高客人購買量', desc: '商店街每位客人買更多份', icon: 'shout', base: 25, g: 1.6, max: 15, f: l => 1 + .1 * l, show: pct, req: s => s.pads.street },
+  { id: 'rod', tab: 3, cur: 'coin', name: '好釣竿', eff: '提高稀有魚機率', desc: '冰釣池更容易釣到大魚', icon: 'fish', base: 300, g: 1.8, max: 12, f: l => 1 + .12 * l, show: v => '×' + v.toFixed(2), req: s => s.pads.pond },
   { id: 'nport', tab: 3, cur: 'coin', name: '加雇補貨工', eff: '增加補貨工', desc: '店裡不缺貨', icon: 'porter', base: 300, g: 3, max: 5, f: l => 1 + l, show: v => v + ' 名', req: s => s.pads.porter },
   { id: 'ncol', tab: 3, cur: 'coin', name: '加雇收帳員', eff: '增加收帳員', desc: '更快把錢收回來', icon: 'cashier', base: 400, g: 4, max: 2, f: l => 1 + l, show: v => v + ' 名', req: s => s.pads.cashier },
   { id: 'crit', tab: 3, cur: 'coin', name: '弱點圖鑑', eff: '提高爆擊機率', desc: '爆擊時傷害三倍，全隊都算', icon: 'eye', base: 20, g: 1.5, max: 20, f: l => .02 * l, show: v => Math.round(v * 100) + '% 機率' },
@@ -190,6 +206,8 @@ const BAL = {
   hp0: 24, hpC: [.07, 5], n0: 26, nPer: 2, nMax: 64, valC: [.16, 1.2], logC: [.1, 1.1], boneC: [6, .05, 1.8], bossHp: 2.6, bossN: 1.8,
   chop: .46, army: 1.0, armyT: .85, atkCd: [5.2, 3.6], tele: 1.35,
 };
+/* 殺傷力：獸王照隻數的 1.25 次方慢慢變痛，普通巨獸只漲四成；每搬一次營地多算 20 隻 */
+const beastPow = (st, camp = 0, boss = true) => 1 + .012 * Math.pow(st + 20 * camp, 1.25) * (boss ? 1 : .4);
 const clampN = (v, a, b) => v < a ? a : v > b ? b : v;
 const beastInfo = (st) => {
   const b = BEASTS[st % BEASTS.length], cyc = Math.floor(st / BEASTS.length), boss = st % 5 === 4;
