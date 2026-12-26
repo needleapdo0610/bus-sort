@@ -10,7 +10,7 @@ const LOT_FILL = 0.94;
 const MAX_LOT_SCALE = 4;
 const MAX_WIDE_LOT_SCALE = 5.2;
 const MAX_PIXELS = 9e6;
-const WIDE_LOT_MARGIN = 26;
+const WIDE_LOT_MARGIN = 30;
 const TIP_ROOM = 50;
 const SLOT_COLUMNS = 7;
 const SLOT_TILT = 0.3;
@@ -270,11 +270,12 @@ export class Renderer {
 
   driveRoute(start, slotIndex, slotCount) {
     const target = this.slotPose(slotIndex, slotCount);
+    const aside = this.split ? 8 : 12;
     const edges = {
-      left: this.lotArea.x - 12,
-      right: this.lotArea.x + this.lotArea.w + 12,
-      top: this.split ? this.lotArea.y - 12 : this.lane,
-      bottom: this.lotArea.y + this.lotArea.h + 12,
+      left: this.lotArea.x - aside,
+      right: this.lotArea.x + this.lotArea.w + aside,
+      top: this.split ? this.lotArea.y - aside : this.lane,
+      bottom: this.lotArea.y + this.lotArea.h + aside,
     };
     const dx = Math.cos(start.heading);
     const dy = Math.sin(start.heading);
