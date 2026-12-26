@@ -20,7 +20,9 @@ const COMBO_TIME = 5000;
 const FINALE_TIME = 750;
 const STAR_DELAYS = [0.35, 0.6, 0.85];
 const JOURNEY = 10;
-const DRIVE_SPEED = 1.05;
+const DRIVE_SPEED = 1.2;
+const LAUNCH_TIME = 110;
+const BRAKE_DISTANCE = 64;
 const RUN_SPEED = 0.34;
 const REVERSE_TIME = 260;
 const PAUSE_TIME = 120;
@@ -148,7 +150,7 @@ function begin(nextGame) {
   scene = {
     game, time: 0, ringPhase: 0, entering: new Set(), roadSide: game.fromLeft() ? 'left' : 'right', roadOffset: fresh ? ROAD_ROWS : 0, runningIn: fresh, leadCell: NOT_ENTERED, quietRows: 0,
     settled: false, nudges: new Map(), bumps: [], movers: [], leaving: [], walkers: [], boarding: new Map(), puffs: [], confetti: [], shouts: [], combo: 0, lastFull: -Infinity,
-    picking: false, hintCar: -1, finished: false, settles: new Map(),
+    picking: false, hintCar: -1, finished: false, settles: new Map(), shoves: [],
   };
   setPicking(false);
   closeDialog();
@@ -184,6 +186,15 @@ function showTip(text) {
 const sideways = matchMedia('(orientation: landscape) and (max-height: 520px)');
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const SETTLE_TIME = 600;
+const SHOVE_TIME = 280;
+
+// A short damped bounce on a parked bus: a full one when it lands, a small one per passenger boarding.
+function settle(id, amp) {
+  if (calmMotion.matches) return;
+  const now = scene.settles.get(id);
+  if (now && now.age < 90 && now.amp >= amp) return;
+  scene.settles.set(id, { age: 0, amp });
+}
 
 function fillScreen() {
   // iOS makes a home screen app's viewport shorter than the screen by the status bar and clips fixed or hidden overflow to it.
@@ -323,9 +334,36 @@ function refuse(id, reason) {
   obstacles.push(...game.level.garages.map((g) => garageBox(g)));
   const gap = reason !== 'blocked' ? 1 : freeDistance(car, obstacles);
   scene.bumps = scene.bumps.filter((b) => b.id !== id);
-  scene.bumps.push({ id, reach: Math.max(3, gap * renderer.scale), t: 0 });
+  const reach = Math.max(3, gap * renderer.scale);
+  scene.bumps.push({ id, reach, t: 0 });
+  if (reason === 'blocked' && !calmMotion.matches) {
+    const hit = firstBlocker(id);
+    if (hit >= 0) {
+      const heading = (car.angle * Math.PI) / 180;
+      scene.shoves = scene.shoves.filter((s) => s.id !== hit);
+      scene.shoves.push({ id: hit, dx: Math.cos(heading), dy: Math.sin(heading), t: 0, delay: Math.min(420, 180 + reach) / 2 });
+    }
+  }
   sounds.bump();
   wake();
+}
+
+// The parked bus that a blocked bus bumps into: the nearest one ahead of it.
+function firstBlocker(id) {
+  const car = game.level.cars[id];
+  const heading = (car.angle * Math.PI) / 180;
+  let best = -1;
+  let bestAhead = Infinity;
+  for (const other of car.blockers) {
+    if (game.status[other] !== STATUS.LOT) continue;
+    const o = game.level.cars[other];
+    const ahead = (o.x - car.x) * Math.cos(heading) + (o.y - car.y) * Math.sin(heading);
+    if (ahead > 0 && ahead < bestAhead) {
+      bestAhead = ahead;
+      best = other;
+    }
+  }
+  return best;
 }
 
 function setPicking(on) {
@@ -398,15 +436,22 @@ function planRoute(mover) {
 function advanceMover(mover, dt) {
   if (mover.slotCount !== game.slots.length) planRoute(mover);
   mover.age += dt;
-  const speed = mover.airlift ? 0.6 : DRIVE_SPEED * Math.min(1, 0.4 + mover.age / 200);
   const occupied = scene.leaving.some((other) => other.slot === mover.slot && other.t < REVERSE_TIME);
   const limit = occupied ? Math.max(mover.travelled, mover.total - mover.lastLeg - 60) : mover.total;
+  // Pull away hard, cruise, then brake into the slot.
+  const launch = Math.min(1, 0.55 + (0.45 * mover.age) / LAUNCH_TIME);
+  const brake = Math.max(0.28, Math.min(1, (mover.total - mover.travelled) / BRAKE_DISTANCE) ** 0.7);
+  const speed = mover.airlift ? 0.6 : DRIVE_SPEED * launch * brake;
   const before = mover.travelled;
   mover.travelled = Math.min(limit, before + dt * speed);
   const { x, y, heading } = pointOn(mover.path, mover.travelled);
   const wanted = mover.airlift ? SLOT_HEADING : heading;
   const turn = Math.atan2(Math.sin(wanted - mover.pose.heading), Math.cos(wanted - mover.pose.heading));
   mover.pose.heading += turn * Math.min(1, dt / (mover.airlift ? 140 : 30));
+  // The body swings out a little in a turn and squats back when it brakes.
+  const swing = mover.airlift || calmMotion.matches ? 0 : Math.max(-1, Math.min(1, turn * 1.6));
+  mover.lean = (mover.lean ?? 0) + (swing - (mover.lean ?? 0)) * Math.min(1, dt / 70);
+  mover.stretch = mover.airlift || calmMotion.matches ? 0 : Math.max(0, 1 - mover.age / 160) * 0.07 - (1 - brake) * 0.05;
   const progress = mover.travelled / mover.total;
   const endScale = renderer.slotPose(mover.slot, game.slots.length).scale;
   mover.pose.scale = mover.from.scale + (endScale - mover.from.scale) * progress;
@@ -511,6 +556,7 @@ function advanceWalker(walker, dt) {
   walker.alpha = 1 - 0.75 * sinking;
   if (walker.t < 1) return true;
   scene.boarding.set(walker.id, scene.boarding.get(walker.id) - 1);
+  settle(walker.id, 0.35);
   sounds.board(game.filled[walker.id] / game.capacity(walker.id));
   return false;
 }
@@ -533,7 +579,7 @@ function update(dt) {
   scene.movers = scene.movers.filter((mover) => {
     if (!advanceMover(mover, dt)) return true;
     game.arrive(mover.id);
-    if (!calmMotion.matches) scene.settles.set(mover.id, 0);
+    settle(mover.id, 1);
     save();
     return false;
   });
@@ -546,10 +592,11 @@ function update(dt) {
     return p.age < p.life;
   });
   scene.shouts = scene.shouts.filter((shout) => (shout.age += dt) < shout.life);
-  for (const [id, age] of scene.settles) {
-    if (age + dt > SETTLE_TIME) scene.settles.delete(id);
-    else scene.settles.set(id, age + dt);
+  for (const [id, bounce] of scene.settles) {
+    bounce.age += dt;
+    if (bounce.age > SETTLE_TIME) scene.settles.delete(id);
   }
+  scene.shoves = scene.shoves.filter((shove) => (shove.t += dt) < shove.delay + SHOVE_TIME);
   scene.nudges.clear();
   scene.bumps = scene.bumps.filter((bump) => {
     bump.t += dt / Math.min(420, 180 + bump.reach);
@@ -713,7 +760,7 @@ function openMenu() {
 
 function isBusy() {
   return (
-    scene.movers.length || scene.walkers.length || scene.leaving.length || scene.puffs.length || scene.bumps.length || scene.nudges.size || scene.confetti.length || scene.shouts.length || scene.settles.size ||
+    scene.movers.length || scene.walkers.length || scene.leaving.length || scene.puffs.length || scene.bumps.length || scene.nudges.size || scene.confetti.length || scene.shouts.length || scene.settles.size || scene.shoves.length ||
     scene.picking || scene.hintCar >= 0 || game.waiting() > 0
   );
 }
@@ -725,7 +772,14 @@ function wake() {
   requestAnimationFrame(frame);
 }
 
+// PREVIEW ONLY: lets strip.html drive frames by hand.
+window.__bus = { tapCar, update: (dt) => update(dt), draw: () => renderer.drawScene(scene), get game() { return game; }, get scene() { return scene; }, renderer };
+
 function frame(now) {
+  if (window.__frozen) {
+    running = false;
+    return;
+  }
   if (sideways.matches || screens.isOpen()) {
     running = false;
     return;

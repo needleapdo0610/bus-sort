@@ -129,7 +129,7 @@ export class Renderer {
     this.originX = this.lotArea.x + this.lotArea.w / 2 - ((b.minX + b.maxX) / 2) * this.scale;
     this.originY = this.lotArea.y + this.lotArea.h / 2 - ((b.minY + b.maxY) / 2) * this.scale;
     this.carScale = Math.min(this.scale, (slotHeight + 2) / CAR_TYPES.l.length);
-    this.background = this.paintLayer((ctx) => paintField(ctx, { width, height, ring: this.ring, roads: Object.values(this.roads), yardTop, lotTop, theme: this.theme }));
+    this.background = this.paintLayer((ctx) => paintField(ctx, { width, height, ring: this.ring, roads: Object.values(this.roads), yardTop, lotTop, lotBottom: bottom, theme: this.theme }));
   }
 
   lotPose(car) {
@@ -469,6 +469,14 @@ export class Renderer {
       const nudge = scene.nudges.get(id) ?? 0;
       pose.x += Math.cos(pose.heading) * nudge;
       pose.y += Math.sin(pose.heading) * nudge;
+      // A bus that gets bumped rocks away and back with a shrinking wobble.
+      for (const shove of scene.shoves ?? []) {
+        if (shove.id !== id || shove.t < shove.delay) continue;
+        const t = shove.t - shove.delay;
+        const push = 3.5 * Math.exp(-t / 75) * Math.sin(t * 0.05);
+        pose.x += shove.dx * push;
+        pose.y += shove.dy * push;
+      }
       // Cars that can't drive out yet get a grey arrow, so the ones you can tap stand out.
       const held = !scene.picking && !game.canMove(id);
       this.drawCar({ ...look(id), held }, pose, { cached: true });
@@ -486,11 +494,11 @@ export class Renderer {
     game.slots.forEach((id, i) => {
       if (id < 0 || game.status[id] !== STATUS.PARKED) return;
       const pose = this.slotPose(i, game.slots.length);
-      const age = scene.settles?.get(id);
-      if (age === undefined) this.drawCar(look(id), pose, { cached: true, arrow: false });
+      const bounce = scene.settles?.get(id);
+      const grow = bounce ? 1 + bounce.amp * settleSpring(bounce.age / 1000) : 1;
+      if (grow === 1) this.drawCar(look(id), pose, { cached: true, arrow: false });
       else {
-        // A parked car lands with a small damped squash and rebound.
-        const grow = 1 + settleSpring(age / 1000);
+        // A parked car lands with a small damped squash and rebound, and dips a little as each passenger gets on.
         ctx.save();
         ctx.translate(pose.x, pose.y);
         ctx.scale(grow, 2 - grow);
@@ -500,6 +508,7 @@ export class Renderer {
       }
       ctx.save();
       ctx.translate(pose.x + 6, this.slotArea.y + this.slotArea.h + 13);
+      if (grow !== 1) ctx.scale(1 + (grow - 1) * 2.5, 1 + (grow - 1) * 2.5);
       paintSeatCounter(ctx, game.seatsLeft(id) + (scene.boarding.get(id) ?? 0), game.colors[id], this.slotCenter(i, count).pitch - 3);
       ctx.restore();
     });
@@ -514,7 +523,18 @@ export class Renderer {
       ctx.restore();
     }
     for (const mover of scene.movers) {
+      const { x, y, heading } = mover.pose;
+      const lean = (mover.lean ?? 0) * 3;
+      const stretch = mover.stretch ?? 0;
+      ctx.save();
+      // Swing out in turns (sideways shift) and stretch on launch / squat on braking along the body.
+      ctx.translate(x - Math.sin(heading) * lean, y + Math.cos(heading) * lean);
+      ctx.rotate(heading);
+      ctx.scale(1 + stretch, 1 - stretch * 0.6);
+      ctx.rotate(-heading);
+      ctx.translate(-x, -y);
       this.drawCar(look(mover.id), mover.pose);
+      ctx.restore();
       if (!mover.airlift) continue;
       ctx.save();
       ctx.translate(mover.pose.x, mover.pose.y - 14);
