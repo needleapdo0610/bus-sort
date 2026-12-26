@@ -15,6 +15,8 @@ class Sound {
           if (d.sup) { this.tone(70, 26, .5, .7, 'triangle', .03); this.noise(1500, 200, .3, .4, .8, 'bandpass', .05); }
           if (d.gap > .3) { const at = d.gap * .5; this.noise(2600, 1500, .035, .3, 3, 'bandpass', at); this.tone(320, 210, .035, .16, 'square', at); this.noise(3400, 2100, .035, .34, 3, 'bandpass', at + .085); this.tone(430, 300, .035, .16, 'square', at + .085); this.tone(3100, 2900, .07, .035, 'sine', at + .16); }
         } break;
+      case 'rage': if (this.ok('rage', .5)) { [220, 330, 440, 660, 880].forEach((f, i) => this.tone(f, f * 1.3, .14, .2, 'sawtooth', i * .05)); this.noise(300, 3200, .35, .3, .8); this.tone(80, 40, .4, .7); } break;
+      case 'rageEnd': if (this.ok('rageE', .5)) this.noise(4200, 700, .5, .16, .8); break;
       case 'heavy': if (this.ok('heavy', .1)) { this.tone(120, 36, .28, .75); this.noise(1200, 160, .2, .4, .7); } break;
       case 'wep': if (this.ok('wep', .05)) { this.noise(4200, 2600, .05, .16, 2); this.tone(620, 930, .07, .12, 'triangle', .04); } break;
       case 'pick': if (this.ok('pick', .035)) { const n = Math.min(d, 60), sc = [0, 2, 4, 7, 9], f = 380 * Math.pow(2, (sc[n % 5] + 12 * Math.floor(n / 5 % 3)) / 12 + Math.floor(n / 15) * .04); this.tone(f, f * 1.5, .07, .16); } break;

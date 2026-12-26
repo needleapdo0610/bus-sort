@@ -50,10 +50,12 @@ const POT = { id: 'pot', name: '大火鍋', at: [0, 5.9], base: 900, g: 3.4, ico
 const WEAPONS = [
   { id: 'blade', name: '菜刀', icon: 'cleaver', cd: 1, dmg: 1, reach: 1.75, note: '貼身連砍，越砍越痛' },
   { id: 'axe', name: '巨斧', icon: 'axe', cd: 1.7, dmg: 2.05, reach: 1.95, note: '一下很重，砍樹一次劈一片', req: s => s.pads.forest },
-  { id: 'gun', name: '獵槍', icon: 'gun', cd: 1.12, dmg: .3, reach: 7.8, note: '站遠遠開火，每 6 發轟一記大的', req: s => s.pads.gun },
+  { id: 'gun', name: '獵槍', icon: 'gun', cd: .95, dmg: .28, reach: 7.8, note: '每 6 發轟一記大的，連打 18 發進入狂射', req: s => s.pads.gun },
 ];
 
 /* 圖騰柱：吃木材的無限踏板，全員傷害往上疊 */
+/* 獵槍狂射：打滿 need 發，接下來 sec 秒射速乘 rate */
+const RAGE = { need: 18, sec: 5, rate: 2.4, dmg: .85 };
 const TOTEM = { id: 'totem', name: '圖騰柱', at: [3.0, 6.7], base: 320, g: 2.7, cur: 'wood', icon: 'totem' };
 
 /* 升級。cost = base * g^Lv */
