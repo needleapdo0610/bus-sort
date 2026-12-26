@@ -1,4 +1,4 @@
-const CACHE = 'bus-sort-19';
+const CACHE = 'bus-sort-20';
 const FILES = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
