@@ -57,8 +57,16 @@ function spotlightOf(level, tier) {
   return createRng(mixSeed(level, 0x5f0)).shuffle(unlocked).slice(0, count);
 }
 
+// From level 20 every super-hard level, and every hard level ending in 5 from level 25, packs a bigger and messier pile:
+// about a third more vehicles, parked at every angle, so exit paths cross and dig deeper.
+export function isMessy(level) {
+  const tier = tierOf(level);
+  return (tier === 3 && level >= 20) || (tier === 2 && level >= 25 && level % 10 === 5);
+}
+
 export function levelSpec(level) {
   const tier = tierOf(level);
+  const messy = isMessy(level);
   const progress = 1 - Math.exp(-(level - 1) / 20);
   const cars = Math.round(baseCarCount(level) * [0.85, 1, 1.05, 1.1][tier]);
   const spotlight = spotlightOf(level, tier);
@@ -72,7 +80,8 @@ export function levelSpec(level) {
     level,
     tier,
     spotlight,
-    cars: Math.min(50, Math.max(6, cars)),
+    messy,
+    cars: messy ? Math.min(64, Math.round(cars * 1.3)) : Math.min(50, Math.max(6, cars)),
     colors: colorCount(level),
     target: [lerp(0.95, 0.75, progress), lerp(0.8, 0.4, progress), lerp(0.55, 0.18, progress), lerp(0.35, 0.07, progress)][tier],
     twoRoads: feature('twoRoads'),
@@ -146,6 +155,18 @@ function* scatter(rng, spec, count) {
   }
 }
 
+// Vehicles dropped at random spots and at any of twelve headings, so their exit paths cross each other.
+function* tangle(rng, spec) {
+  for (let i = 0; i < 1600; i++) {
+    yield {
+      x: (rng.next() * 2 - 1) * HALF_WIDTH,
+      y: (rng.next() * 2 - 1) * HALF_HEIGHT,
+      angle: rng.int(0, 11) * 30,
+      type: pickType(rng, spec.typeWeights),
+    };
+  }
+}
+
 function* blend(rng, spec) {
   const split = 22 + rng.next() * 8;
   const inner = rng.chance(0.5) ? rings(rng, spec, true) : stripes(rng, spec, 45);
@@ -162,6 +183,7 @@ const LAYOUTS = [
   (rng, spec) => scatter(rng, spec, 900),
   blend,
 ];
+const MESSY_LAYOUTS = [tangle, tangle, (rng, spec) => scatter(rng, spec, 1500)];
 
 const round = (v) => Math.round(v * 100) / 100;
 
@@ -207,8 +229,8 @@ function placeCars(rng, spec, garages, count) {
     if (fixed.some((f) => overlaps(bounds, f)) || placed.some((p) => overlaps(bounds, p.bounds))) return;
     placed.push({ car, bounds: carBox(car), distance: Math.hypot(car.x, car.y) + rng.next() * 6 });
   };
-  for (const pose of rng.pick(LAYOUTS)(rng, spec)) tryPlace(pose);
-  if (placed.length < count) for (const pose of scatter(rng, spec, 500)) tryPlace(pose);
+  for (const pose of rng.pick(spec.messy ? MESSY_LAYOUTS : LAYOUTS)(rng, spec)) tryPlace(pose);
+  if (placed.length < count) for (const pose of (spec.messy ? tangle : (r, sp) => scatter(r, sp, 500))(rng, spec)) tryPlace(pose);
   return placed.sort((a, b) => a.distance - b.distance).slice(0, count).map((p) => p.car);
 }
 
@@ -370,13 +392,13 @@ export function replaySolution(level) {
   return game.isWon();
 }
 
-function buildLayout(spec, rng) {
+function buildLayout(spec, rng, floor = 0.8) {
   const garages = placeGarages(rng, spec);
   if (spec.garage?.chance === 1 && !garages.length) return null;
   const stacked = garages.reduce((sum, g) => sum + g.stack, 0);
   const poses = placeCars(rng, spec, garages, Math.max(3, spec.cars - stacked));
   const oriented = orientCars(rng, poses, garages);
-  if (!oriented || oriented.length < spec.cars * 0.8) return null;
+  if (!oriented || oriented.length < spec.cars * floor) return null;
 
   for (const car of oriented) if (car.garage === undefined) delete car.garage;
   const cars = addLinks(rng, spec, oriented);
@@ -413,13 +435,12 @@ export function measureDifficulty(level, rng, runs = PLAYOUTS) {
   return { winRate: wins.length / runs, solution: wins[0] };
 }
 
-export function generateLevel(number) {
-  const spec = levelSpec(number);
+export function generateLevel(number, spec = levelSpec(number)) {
   let best = null;
   let bestGap = Infinity;
   for (let attempt = 0, layouts = 0; layouts < LAYOUTS_TRIED[spec.tier] && attempt < 200 && bestGap > CLOSE_ENOUGH; attempt++) {
     const rng = createRng(mixSeed(number, attempt));
-    const layout = buildLayout(spec, rng);
+    const layout = buildLayout(spec, rng, spec.messy && attempt < 120 ? 0.85 : 0.8);
     if (!layout) continue;
     layouts++;
     let [low, high] = [0, 1];
@@ -435,6 +456,7 @@ export function generateLevel(number) {
       best = { ...level, winRate, solution };
     }
   }
+  if (!best && spec.messy) return generateLevel(number, { ...levelSpec(number), messy: false, cars: Math.min(50, spec.cars) });
   if (!best) throw new Error(`No solvable layout found for level ${number}`);
   return best;
 }

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
-import { FEATURE_LEVELS, generateLevel, levelSpec, replaySolution } from '../src/generator.js';
+import { FEATURE_LEVELS, generateLevel, isMessy, levelSpec, replaySolution } from '../src/generator.js';
 import { CAR_TYPES, carBox, exitCorridor, garageBox, overlaps } from '../src/geometry.js';
 
 const COUNT = 1000;
@@ -97,4 +97,15 @@ test('from level 25 every level mixes at least two mechanics, and neighbours dif
   for (const level of levels.slice(24)) assert.ok(mixOf(level).split('+').length >= 2, `level ${level.number}: ${mixOf(level)}`);
   const distinct = new Set(levels.slice(24, 124).map(mixOf));
   assert.ok(distinct.size >= 30, `only ${distinct.size} combinations in levels 25-124`);
+});
+
+test('messy levels from 40 on pack more vehicles than plain ones, at many headings', () => {
+  const messy = levels.slice(39).filter((level) => isMessy(level.number));
+  const average = messy.reduce((sum, level) => sum + level.cars.length, 0) / messy.length;
+  assert.ok(average >= 54, `average ${average}`);
+  for (const level of messy) {
+    assert.ok(level.cars.length >= 48, `level ${level.number}: ${level.cars.length}`);
+    const headings = new Set(level.cars.map((c) => Math.round(c.angle) % 180));
+    assert.ok(headings.size >= 4, `level ${level.number}: ${headings.size} headings`);
+  }
 });
