@@ -184,16 +184,16 @@ function showTip(text) {
 }
 
 const sideways = matchMedia('(orientation: landscape) and (max-height: 520px) and (pointer: coarse)');
-const WIDE_ASPECT = 1.25;
-const WIDE_HEIGHT = 600;
+const WIDE_ASPECT = 0.95;
+const WIDE_SIZE = [820, 600];
 const between = (low, value, high) => Math.min(high, Math.max(low, value));
 
 // Phones keep one unit per pixel. Bigger windows enlarge everything together, and wide ones put the car park beside the road.
 function measureScreen() {
   const width = innerWidth;
   const height = document.body.clientHeight;
-  const wide = width / height >= WIDE_ASPECT;
-  const zoom = wide ? between(0.5, height / WIDE_HEIGHT, 4) : Math.max(1, Math.min(width / 480, height / 800));
+  const wide = width > 560 && width / height >= WIDE_ASPECT;
+  const zoom = wide ? between(0.5, Math.min(width / WIDE_SIZE[0], height / WIDE_SIZE[1]), 4) : Math.max(1, Math.min(width / 480, height / 800));
   const split = wide ? (width - between(400 * zoom, width - height, 560 * zoom)) / zoom : 0;
   const root = document.documentElement;
   root.classList.toggle('wide', wide);

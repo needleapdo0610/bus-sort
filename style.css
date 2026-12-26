@@ -206,7 +206,7 @@ body[data-screen] > :is(#hud, #count, #tip, #tools, #toast) { visibility: hidden
 .wide #title { order: -1; justify-self: end; margin-right: 4px; }
 .roomy #home { --page-zoom: var(--home-zoom); }
 .roomy #levels { --page-zoom: var(--levels-zoom); }
-.roomy :is(#home, #levels) { right: auto; bottom: auto; width: calc(100% / var(--page-zoom)); height: calc(100% / var(--page-zoom)); transform: scale(var(--page-zoom)); transform-origin: 0 0; }
+.roomy :is(#home, #levels) { right: auto; bottom: auto; width: calc(100% / var(--page-zoom) + 1px); height: calc(100% / var(--page-zoom) + 1px); transform: scale(var(--page-zoom)); transform-origin: 0 0; }
 .wide #home { grid-template-columns: auto 300px; column-gap: 56px; row-gap: 14px; justify-content: center; }
 .wide #home > :is(button, .pair) { grid-column: 2; }
 .wide #home-art { grid-area: 1 / 1 / span 3; align-self: end; width: 420px; height: 235px; }
