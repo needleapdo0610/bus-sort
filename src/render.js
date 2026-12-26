@@ -473,7 +473,7 @@ export class Renderer {
       for (const shove of scene.shoves ?? []) {
         if (shove.id !== id || shove.t < shove.delay) continue;
         const t = shove.t - shove.delay;
-        const push = 3.5 * Math.exp(-t / 75) * Math.sin(t * 0.05);
+        const push = Math.max(3.5, this.scale * 1.8) * Math.exp(-t / 75) * Math.sin(t * 0.05);
         pose.x += shove.dx * push;
         pose.y += shove.dy * push;
       }

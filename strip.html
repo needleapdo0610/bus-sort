@@ -27,8 +27,8 @@ f.onload = async () => {
   await sleep(2500);
   const w = f.contentWindow; w.__frozen = true; await sleep(100);
   const b = w.__bus, g = b.game;
-  const exitColors = [0, 1, 2, 3].map((lane) => g.ring[g.exitRow * 4 + lane]);
-  const id = g.movableCars().find((c) => exitColors.includes(g.colors[c])) ?? g.movableCars()[0];
+  const onRing = (c) => g.ring.filter((x) => x === g.colors[c]).length;
+  const id = g.movableCars().sort((a, b) => onRing(b) - onRing(a))[0];
   const r1 = row('出車：起步 → 轉彎 → 煞車 → 停進車格（毫秒）');
   b.tapCar(id); b.draw();
   let t = 0; const at = [0, 40, 90, 160, 250, 360, 480, 620, 780, 950, 1150, 1400];
@@ -41,6 +41,7 @@ f.onload = async () => {
     last = p; grab(r1, `${when}`, p.x, p.y);
   }
   const r2 = row('乘客上車（車格，每格 100 毫秒）');
+  step(600); t += 600;
   for (let i = 0; i < 12; i++) { step(100); grab(r2, `${t += 100}`, last.x, last.y + 8, 80, 110); }
   const blocked = g.level.cars.map((_, i) => i).filter((i) => g.status[i] === 1 && !g.canMove(i) && !g.isLocked(i) && !g.iceLeft(i));
   if (blocked.length) {
