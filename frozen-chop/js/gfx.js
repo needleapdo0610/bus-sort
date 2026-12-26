@@ -104,7 +104,8 @@ varying vec3 vN,vC,vW; varying vec4 vS; varying float vG;
 uniform sampler2D uSh; uniform vec3 uL,uSun,uAmb,uSky,uFog,uEye; uniform vec4 uFogP; uniform vec4 uPL[5]; uniform vec3 uPC[5]; uniform float uTx;
 float dec(vec4 c){return dot(c,vec4(1.,1./255.,1./65025.,1./16581375.));}
 float sh(vec2 o,float z){return step(z,dec(texture2D(uSh,vS.xy*.5+.5+o*uTx)));}
-void main(){ vec3 n=normalize(vN); vec3 V=normalize(uEye-vW); 
+void main(){ if(vG<0.){ vec2 q=mod(floor(gl_FragCoord.xy),2.); float b=(q.x<.5?(q.y<.5?.2:.8):(q.y<.5?1.:.45)); if(b<-vG) discard; } // 擋住主角的樹畫成網點半透明
+ vec3 n=normalize(vN); vec3 V=normalize(uEye-vW); 
  float ndl=dot(n,uL); float z=vS.z*.5+.5-.0016-.0022*(1.-clamp(ndl,0.,1.)); float s=0.;
  vec2 sp=abs(vS.xy); if(max(sp.x,sp.y)<.98){ s=sh(vec2(-.9,-.4),z)+sh(vec2(.4,-.9),z)+sh(vec2(.9,.4),z)+sh(vec2(-.4,.9),z)+sh(vec2(0.),z); s*=.2; } else s=1.;
  float lit=smoothstep(-.12,.62,ndl); lit=min(lit,mix(0.,1.,s)); 

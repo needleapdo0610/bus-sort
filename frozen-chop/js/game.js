@@ -9,9 +9,11 @@ class Game {
   on(e, d) {
     if (!this.view) return; const S = this.sim, H = this.hud; if (!(e === 'up' && S.silent)) this.snd.play(e, d); this.view.on(e, d);
     if (e === 'pick') H.meatPop = 1; if (e === 'give' && S.s.pads.store) H.meatPop = .6;
-    if (e === 'build') { if (d.id === 'pot') H.toasts = H.toasts.filter(q => q.icon !== 'pot'); const T = { store: '肉庫蓋好了，肉有地方放', furnace: '熔爐點火了', anvil: '可以打刀了', table: '企鵝們來報名了', miner: '礦工上工了', stall: '升級攤開張了', smith: '鐵匠上工，自己會打刀', courier: '送刀工上工，隊伍會自己補人', hauler: '搬肉工上工，肉會自己回家', gong: '敲鑼開飯，全員發狂', market: '烤肉市集開張，賺銀魚幣', runner: '送肉工上工了', waiter: '跑堂上工，市集全自動', tower: '弩手就位', cata: '投石機就位', butler: '管家上工，會自動升級' }; H.toast(d.id === 'pot' ? '大火鍋 ' + S.s.pot + ' 級，肉價再漲 15%' : T[d.id], d.icon); if (d.id === 'stall') H.toast('按右下角「升級」變強', 'up'); if (this.dirty) this.dirty(); }
+    if (e === 'build') { if (d.id === 'pot') H.toasts = H.toasts.filter(q => q.icon !== 'pot'); const T = { store: '肉庫蓋好了，肉有地方放', furnace: '熔爐點火了', anvil: '可以打刀了', table: '企鵝們來報名了', miner: '礦工上工了', stall: '升級攤開張了', smith: '鐵匠上工，自己會打刀', courier: '送刀工上工，隊伍會自己補人', hauler: '搬肉工上工，肉會自己回家', forest: '西邊林場開了，去砍樹', jack: '伐木工上工，木頭自己來', stoker: '添柴工上工，爐火不會熄', gong: '敲鑼開飯，全員發狂', market: '烤肉市集開張，賺銀魚幣', runner: '送肉工上工了', waiter: '跑堂上工，市集全自動', tower: '弩手就位', cata: '投石機就位', butler: '管家上工，會自動升級' }; if (d.id === 'totem') H.toasts = H.toasts.filter(q => q.icon !== 'totem'); H.toast(d.id === 'totem' ? '圖騰柱 ' + S.s.totem + ' 層，全員傷害再加 7%' : d.id === 'pot' ? '大火鍋 ' + S.s.pot + ' 級，肉價再漲 15%' : T[d.id], d.icon); if (d.id === 'stall') H.toast('按右下角「升級」變強', 'up'); if (this.dirty) this.dirty(); }
     if (e === 'kill') { const z = zoneOf(S.s.stage); if (d.boss) H.toast('打倒' + d.name + '！', 'cleaver'); if (z !== this.lastZone) { this.lastZone = z; H.title = { t: -.8, a: zoneName(S.s.stage), b: '巨獸更大隻，肉也更值錢' }; } if (S.s.stage === 20) H.toast('可以遷營了，帶走永久加成', 'camp'); if (this.dirty) this.dirty(); }
     if (e === 'beastIn' && d.boss) H.title = { t: 0, a: d.name, b: '獸王來了，肉多一倍', col: '#ff8a76' };
+    if (e === 'timber' && d.big) H.toast('千年神木倒下來了！', 'tree'); if (e === 'pickLog') H.woodPop = 1;
+    if (e === 'give' && S.s.stock.fuel === 1 && !S.s.seen.fuel) { S.s.seen.fuel = 1; H.toast('爐子有柴了：打鐵更快，隊伍傷害更高', 'fire'); }
     if (e === 'hare') H.toast('金毛雪兔跑來了，快追！', 'coin'); if (e === 'hareGot') H.toast('抓到了！黃金肉片大放送', 'meat');
     if (e === 'coins') H.toast('獸王賞金 +' + fmt(d), 'coin');
     if (e === 'stall') H.open(); if (e === 'ouch' && d) H.toast('掉了 ' + d + ' 片肉，快撿', 'meat');

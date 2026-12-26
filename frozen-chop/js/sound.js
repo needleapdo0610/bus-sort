@@ -10,6 +10,10 @@ class Sound {
     switch (e) {
       case 'hit': if (d.kind === 0) { if (this.ok('hit', .05)) { this.noise(2600, 700, .07, .5, .8); this.tone(210, 70, .11, .55, 'triangle'); if (d.cr) this.tone(1400, 2100, .12, .12, 'square'); } } else if (this.ok('hit2', .09)) this.noise(1900, 600, .05, .13, .8); break;
       case 'pick': if (this.ok('pick', .035)) { const n = Math.min(d, 60), sc = [0, 2, 4, 7, 9], f = 380 * Math.pow(2, (sc[n % 5] + 12 * Math.floor(n / 5 % 3)) / 12 + Math.floor(n / 15) * .04); this.tone(f, f * 1.5, .07, .16); } break;
+      case 'pickLog': if (this.ok('plog', .04)) { const f = 210 + Math.min(d, 40) * 7; this.tone(f, f * .7, .08, .24, 'triangle'); this.noise(900, 500, .04, .1); } break;
+      case 'chopTree': if (this.ok('tree', .06)) { this.noise(1300, 420, .08, .34, 1.4); this.tone(190, 95, .1, .34, 'triangle'); } break;
+      case 'timber': if (this.ok('timb', .2)) { this.noise(700, 2200, .5, .16, 2); this.tone(300, 120, .5, .08, 'sawtooth'); } break;
+      case 'thud': if (this.ok('thud', .1)) { this.tone(110, 40, .25, d.big ? .7 : .28); this.noise(400, 90, .2, d.big ? .4 : .16, .7, 'lowpass'); } break;
       case 'give': case 'take': if (this.ok('give', .04)) { const f = 300 + (d % 12) * 26; this.tone(f, f * .8, .06, .16, 'triangle'); } break;
       case 'pay': if (this.ok('pay', .05)) { const f = 420 + d * 620; this.tone(f, f * 1.12, .06, .15, 'triangle'); } break;
       case 'coin': case 'sell': if (this.ok('coin', .08)) { this.tone(1180, 1180, .05, .09); this.tone(1760, 1760, .12, .09, 'sine', .05); } break;
