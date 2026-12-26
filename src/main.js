@@ -193,11 +193,9 @@ function layout() {
   fillScreen();
   if (!game || sideways.matches) return;
   const tip = $('tip');
-  const top = (tip.hidden ? $('hud') : tip).getBoundingClientRect().bottom + 14;
-  renderer.layout(
-    { width: innerWidth, height: document.body.clientHeight, top, bottom: $('tools').getBoundingClientRect().top },
-    game.level,
-  );
+  const top = $('hud').getBoundingClientRect().bottom + 6;
+  const bottom = (tip.hidden ? $('tools') : tip).getBoundingClientRect().top - (tip.hidden ? 0 : 4);
+  renderer.layout({ width: innerWidth, height: document.body.clientHeight, top, bottom }, game.level);
   $('count').style.transform = `translate(${renderer.ring.cx}px, ${renderer.ring.cy}px) translate(-50%, -50%)`;
   wake();
 }

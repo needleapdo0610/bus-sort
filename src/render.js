@@ -15,6 +15,7 @@ const EXIT_ANGLE = Math.PI / 2 - 0.35;
 const CORNER = 26;
 const STEP_TIME = 90;
 const WAITING_ROW = 2.6;
+const RING_HEADROOM = 18;
 const HIDDEN_COLOR = -1;
 
 export const SLOT_HEADING = -Math.PI / 2 - SLOT_TILT;
@@ -100,12 +101,15 @@ export class Renderer {
     const usable = bottom - top;
     const ringHeight = Math.min(200, Math.max(128, usable * 0.27));
     const outerY = ringHeight / 2 - 5;
-    this.ring = buildRing(width / 2, top + ringHeight / 2, Math.min(width * 0.37, outerY * 1.72), outerY);
+    // Heads of the passengers on the far side of the ring stand above its edge, so keep them clear of the buttons.
+    const ringTop = top + RING_HEADROOM;
+    this.ring = buildRing(width / 2, ringTop + ringHeight / 2, Math.min(width * 0.37, outerY * 1.72), outerY);
+    this.personScale = Math.min(1.25, (this.ring.outerX - this.ring.innerX) / 54);
+    this.queueTop = top;
     this.roads = { right: this.buildRoad('right') };
     if (level.leftCount) this.roads.left = this.buildRoad('left');
-    this.personScale = Math.min(1.25, (this.ring.outerX - this.ring.innerX) / 54);
 
-    const yardTop = top + ringHeight + 4;
+    const yardTop = ringTop + ringHeight + 4;
     const slotHeight = Math.min(58, Math.max(44, usable * 0.085));
     this.slotArea = { x: 30, y: yardTop + 10, w: width - 60, h: slotHeight };
     this.lane = this.slotArea.y + slotHeight + 26;
@@ -134,8 +138,13 @@ export class Renderer {
   buildRoad(side) {
     const left = side === 'left';
     const merge = this.ringSpot(left ? LEFT_ENTRY_ROW : ENTRY_ROW, (LANES - 1) / 2);
-    const end = { x: left ? 22 : this.width - 22, y: -70 };
-    const bend = { x: left ? 30 : this.width - 30, y: merge.y - 34 };
+    // The queue leaves the screen sideways below the buttons, so nobody waits under them.
+    const width = this.ring.outerX * 0.44;
+    const head = PERSON_SIZE.height * 0.62 * this.personScale;
+    const level = Math.min(merge.y, this.queueTop + width * 0.35 + head + 8);
+    const out = left ? -1 : 1;
+    const end = { x: left ? -90 : this.width + 90, y: level };
+    const bend = { x: merge.x + out * Math.max(24, (merge.y - level) * 1.2), y: level };
     const points = [];
     let length = 0;
     for (let i = 0; i <= 80; i++) {
@@ -145,7 +154,7 @@ export class Renderer {
       if (i) length += Math.hypot(x - points[i - 1].x, y - points[i - 1].y);
       points.push({ x, y, length });
     }
-    return { points, length, width: this.ring.outerX * 0.44 };
+    return { points, length, width };
   }
 
   ringSpot(row, lane) {
