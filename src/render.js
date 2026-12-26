@@ -280,12 +280,12 @@ export class Renderer {
     this.ctx.drawImage(entry.canvas, x - entry.width / 2, y - entry.height / 2, entry.width, entry.height);
   }
 
-  drawCar({ type, color, mystery, grey = false }, pose, { cached = false, arrow = true } = {}) {
+  drawCar({ type, color, mystery, held = false }, pose, { cached = false, arrow = true } = {}) {
     const { heading, scale } = pose;
-    const render = (ctx) => paintCar(ctx, { type, color, mystery, grey, heading, scale, arrow });
+    const render = (ctx) => paintCar(ctx, { type, color, mystery, held, heading, scale, arrow });
     if (cached) {
       const size = (CAR_TYPES[type].length + 6) * scale + 14;
-      const key = `${type}|${mystery ? 'x' : color}|${grey}|${heading.toFixed(3)}|${scale.toFixed(3)}|${arrow}`;
+      const key = `${type}|${mystery ? 'x' : color}|${held}|${heading.toFixed(3)}|${scale.toFixed(3)}|${arrow}`;
       this.drawSprite(this.sprite(key, size, size, render), pose.x, pose.y);
       return;
     }
@@ -463,9 +463,9 @@ export class Renderer {
       const nudge = scene.nudges.get(id) ?? 0;
       pose.x += Math.cos(pose.heading) * nudge;
       pose.y += Math.sin(pose.heading) * nudge;
-      // Cars that can't drive out yet are drawn greyish, so the ones you can tap stand out.
-      const grey = !scene.picking && !game.canMove(id);
-      this.drawCar({ ...look(id), grey }, pose, { cached: true });
+      // Cars that can't drive out yet get a grey arrow, so the ones you can tap stand out.
+      const held = !scene.picking && !game.canMove(id);
+      this.drawCar({ ...look(id), held }, pose, { cached: true });
       if (game.iceLeft(id)) this.drawIce(car, pose, game.iceLeft(id));
       if (game.isLocked(id)) this.drawBadge(car, pose, 'lock');
       else if (car.keyFor !== undefined && game.status[car.keyFor] <= STATUS.LOT) this.drawBadge(car, pose, 'key');

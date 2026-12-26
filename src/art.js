@@ -11,20 +11,7 @@ export const PALETTE = [
   { light: '#94f2f2', top: '#1cc7d3', side: '#0b8791', dark: '#04575f' },
 ];
 const MYSTERY = { light: '#b9c1d0', top: '#838ca0', side: '#535b6e', dark: '#333a4a' };
-const GREY_MIX = 0.72;
-
-// A car that can't drive out yet keeps a hint of its colour but reads as grey.
-function greyed(paint) {
-  const out = {};
-  for (const [key, hex] of Object.entries(paint)) {
-    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-    const grey = 0.3 * r + 0.59 * g + 0.11 * b;
-    const mix = (c) => Math.round(c + (grey - c) * GREY_MIX).toString(16).padStart(2, '0');
-    out[key] = `#${mix(r)}${mix(g)}${mix(b)}`;
-  }
-  return out;
-}
-const GREYED = new Map();
+const HELD_ARROW = '#9ea4b4';
 const PAIR_COLORS = ['#ffd23f', '#dfe8f5', '#ffa264'];
 const INK = '#27304a';
 
@@ -149,12 +136,8 @@ function paintSides(ctx, { L, W, depth, heading, type, paint }) {
   if (sin < -0.2) face(-L / 2, -half, 0, 1, () => paintEnd(ctx, W, depth, false, paint));
 }
 
-export function paintCar(ctx, { type, color, mystery, grey, heading, scale, arrow }) {
-  let paint = mystery ? MYSTERY : PALETTE[color];
-  if (grey) {
-    if (!GREYED.has(paint)) GREYED.set(paint, greyed(paint));
-    paint = GREYED.get(paint);
-  }
+export function paintCar(ctx, { type, color, mystery, held, heading, scale, arrow }) {
+  const paint = mystery ? MYSTERY : PALETTE[color];
   const L = CAR_TYPES[type].length * scale;
   const W = CAR_TYPES[type].width * scale;
   const depth = Math.max(6, scale * 2.6);
@@ -200,12 +183,13 @@ export function paintCar(ctx, { type, color, mystery, grey, heading, scale, arro
       ctx.globalAlpha = 1;
     }
     const { at: middle, reach } = ARROWS[type];
-    if (arrow) paintArrow(ctx, (mystery ? 0.12 : middle) * L, W * 0.2, reach * L, paint.dark);
+    // A car that can't drive out yet keeps its colour but shows a grey arrow.
+    if (arrow) paintArrow(ctx, (mystery ? 0.12 : middle) * L, W * 0.2, reach * L, paint.dark, held ? HELD_ARROW : '#fff');
     if (mystery) paintQuestionMark(ctx, -L * 0.29, heading, W * 0.55, paint.dark);
   });
 }
 
-function paintArrow(ctx, x, half, reach, outline) {
+function paintArrow(ctx, x, half, reach, outline, fill = '#fff') {
   const neck = x + reach - half * 1.35;
   const shaft = half * 0.42;
   ctx.beginPath();
@@ -221,7 +205,7 @@ function paintArrow(ctx, x, half, reach, outline) {
   ctx.strokeStyle = outline;
   ctx.lineWidth = Math.max(2.4, half * 0.72);
   ctx.stroke();
-  ctx.strokeStyle = ctx.fillStyle = '#fff';
+  ctx.strokeStyle = ctx.fillStyle = fill;
   ctx.lineWidth = half * 0.26;
   ctx.stroke();
   ctx.fill();
