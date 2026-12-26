@@ -44,3 +44,15 @@ test('成長是平緩的：收入不會越滾越快，也不會卡住', () => {
   const tail = ks.slice(-20).reduce((a, b) => a + b, 0) / 20; assert.ok(tail > 6 && tail < 60, '後期一隻 ' + tail);
   for (const u of UPS.filter(q => !q.max)) { assert.ok(u.c, u.id + ' 價格還是指數'); assert.ok(u.f(200) / u.f(100) < 2 ** 1.45, u.id + ' 強度還是指數'); }
 });
+test('夥伴：五種動物都會做事，存檔讀得回來', () => {
+  const ev = {}; const s = new Sim(null, e => { ev[e] = (ev[e] || 0) + 1; }); for (const p of PADS) s.s.pads[p.id] = 1; s.s.set.auto = false; s.s.shop.forEach(q => { q.o = q.h = 1; }); s.s.rate.c = 100; s.s.coin = 1e8; s.load(s.s); s.p.x = s.p.px = 9; s.p.z = s.p.pz = 5;
+  s.step(1 / 30, { x: 0, z: 0 }); assert.equal(Object.keys(s.pets).length, 0); for (const id of ['pdog', 'pseal', 'pbear', 'pfox', 'powl']) s.buy(UPS.find(u => u.id === id)); assert.equal(s.lv('pfox'), 1);
+  for (let i = 0; i < 30 * 50; i++) { if (i % 60 === 0) for (let k = 0; k < 20; k++) s.dropSlice(0, -14, 5, 0); s.b.hp = s.b.max = 1e9; s.b.cd = 9; s.step(1 / 30, { x: 0, z: 0 }); } for (const k of ['dogGot', 'bearHit', 'foxGift']) assert.ok(ev[k] > 0, k + ' 沒發生'); assert.equal(Object.keys(s.pets).length, 5);
+  assert.equal(new Sim(JSON.parse(JSON.stringify(s.save()))).lv('pbear'), 1);
+});
+test('補給：扣銀魚、有冷卻、立刻有效果，管家會留一份錢', () => {
+  const s = new Sim(null); for (const p of PADS) s.s.pads[p.id] = 1; s.s.set.auto = false; s.s.shop[0].o = s.s.shop[0].h = 1; s.s.coin = 1e6; s.load(s.s); assert.equal(s.supList().length, 3); s.b.st = 'on'; s.b.hp = s.b.max = 1e6;
+  const c = s.s.coin; assert.ok(s.supply('bomb')); assert.ok(s.s.coin < c); assert.equal(s.supply('bomb'), false); for (let i = 0; i < 40; i++) s.step(1 / 30, { x: 0, z: 0 }); assert.ok(s.b.hp < 9e5);
+  assert.ok(s.supply('feast')); assert.ok(s.frenzy > 14); assert.ok(s.supply('ad')); assert.ok(s.rush > 20); s.s.coin = 0; s.supCd = {}; assert.equal(s.supply('feast'), false);
+  s.s.set.auto = true; s.s.coin = 5e4; for (let i = 0; i < 300; i++) s.step(1 / 30, { x: 0, z: 0 }); assert.ok(s.s.coin >= s.supCost(SUPPLY[3]) * .7, '管家沒留 ' + s.s.coin);
+});

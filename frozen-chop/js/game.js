@@ -20,6 +20,7 @@ class Game {
     if (e === 'hare') H.toast('金毛雪兔跑來了，快追！', 'coin'); if (e === 'hareGot') H.toast('抓到了！黃金肉片大放送', 'meat');
     if (e === 'quest') H.toast('任務完成！' + (d.c ? '銀魚 +' + fmt(Math.ceil(d.c)) : '肉 +' + fmt(Math.ceil(d.m))), 'star'); if (e === 'rank') H.toast('升到 ' + d + ' 階，左上角選獎勵', 'star'); if (e === 'boon') { H.toast(d.eff + ' ' + d.per, d.icon); if (this.dirty) this.dirty(); }
     if (e === 'rush') H.title = { t: 0, a: '尖峰時段！', b: '客人湧進商店街，22 秒' }; if (e === 'vipIn') H.toast('貴客來了，出手大方', 'crown'); if (e === 'boneDrop') H.toast('獸王掉了獸骨，快去撿', 'bone'); if (e === 'boneGot' && this.dirty) this.dirty();
+    if (e === 'up' && d.tab === 7 && S.lv(d.id) === 1) H.toast(d.name + '來幫忙了！', d.icon); if (e === 'hire' && d.shop === 0) H.toast('左邊是補給，花銀魚立刻有效果', 'coin');
     if (e === 'work') { H.toast(d.name + ' ' + S.wl(d.id) + ' 級，' + d.eff, d.icon); if (this.dirty) this.dirty(); }
     if (e === 'migReady') H.toast('這座營地練成了，可以搬去下一座', 'camp');
     if (e === 'coins') H.toast('獸王賞金 +' + fmt(d), 'coin');

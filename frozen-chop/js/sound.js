@@ -31,6 +31,7 @@ class Sound {
       case 'boneDrop': case 'vipIn': if (this.ok('bd', .3)) [880, 1175, 1480].forEach((f, i) => this.tone(f, f, .14, .1, 'sine', i * .07)); break;
       case 'boneGot': case 'quest': case 'work': case 'vip': case 'boon': if (this.ok('qst', .2)) [784, 1047, 1319, 1568].forEach((f, i) => this.tone(f, f, .16, .12, 'triangle', i * .055)); break;
       case 'rank': case 'rush': if (this.ok('rank', .4)) [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => this.tone(f, f, .26, .13, 'triangle', i * .07)); break;
+      case 'blast': if (this.ok('blast', .3)) { this.tone(110, 28, .6, .8); this.noise(1200, 90, .5, .5, .6, 'lowpass'); } break; case 'bearHit': if (this.ok('bear', .3)) { this.tone(120, 50, .22, .5); this.noise(700, 200, .15, .3); } break; case 'supply': if (this.ok('sup', .1)) [660, 880, 1320].forEach((f, i) => this.tone(f, f * 1.05, .09, .12, 'square', i * .05)); break; case 'foxGift': if (this.ok('fox', .3)) [988, 1319, 1760].forEach((f, i) => this.tone(f, f, .12, .1, 'sine', i * .06)); break;
       case 'bank': if (this.ok('bank', .07)) this.tone(980, 980, .04, .03, 'triangle'); break;
       case 'hire': if (this.ok('hire', .2)) { [659, 784, 988, 1319].forEach((f, i) => this.tone(f, f, .16, .14, 'triangle', i * .06)); this.tone(1800, 2600, .12, .06, 'square', .3); } break;
       case 'coin': case 'sell': if (this.ok('coin', .08)) { this.tone(1180, 1180, .05, .09); this.tone(1760, 1760, .12, .09, 'sine', .05); } break;

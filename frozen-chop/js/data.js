@@ -144,8 +144,19 @@ const UPS = [
   { id: 'bowd', tab: 3, cur: 'coin', name: '冰晶弩箭', eff: '提高弩箭傷害', desc: '瞭望台弩手用的', icon: 'arrow', base: 26, c: [.3, 4.6], f: grow(.13), show: mul, req: s => s.pads.tower },
   { id: 'catd', tab: 3, cur: 'coin', name: '巨型冰磚', eff: '提高投石機傷害', desc: '每塊冰磚更痛', icon: 'cata', base: 60, c: [.3, 4.6], f: grow(.14), show: mul, req: s => s.pads.cata },
   { id: 'gongt', tab: 3, cur: 'coin', name: '大銅鑼', eff: '延長敲鑼加速', desc: '全員加速更久', icon: 'gong', base: 35, g: 1.8, max: 10, f: l => 12 + 1.5 * l, show: v => v + ' 秒', req: s => s.pads.gong },
+  /* 夥伴：用銀魚請來的動物，會自己在場上幫忙 */
+  { id: 'pdog', tab: 7, cur: 'coin', name: '雪橇犬', eff: '雪橇犬：自動撿肉', desc: '跑遍戰場，撿到的直接進肉庫', icon: 'dog', base: 800, c: [.7, 3.4], max: 20, f: l => l ? 3 + l : 0, show: v => v ? '每次撿 ' + v + ' 片' : '還沒來', req: s => s.shop[0].h },
+  { id: 'pseal', tab: 7, cur: 'coin', name: '海豹', eff: '海豹：連續丟雪球', desc: '在旁邊一直打巨獸', icon: 'seal', base: 5000, c: [.6, 3.6], f: l => l ? grow(.2, 1.2)(l - 1) : 0, show: v => v ? '雪球傷害 ×' + v.toFixed(1) : '還沒來', req: s => s.shop[0].h },
+  { id: 'pfox', tab: 7, cur: 'coin', name: '狐狸商人', eff: '狐狸：帶錢回來', desc: '每 45 秒送一袋銀魚', icon: 'fox', base: 25000, c: [.6, 3.4], max: 20, f: l => l ? 12 + 2 * l : 0, show: v => v ? '一袋是 ' + v + ' 秒的收入' : '還沒來', req: s => s.shop[1].h },
+  { id: 'pbear', tab: 7, cur: 'coin', name: '白熊', eff: '白熊：重擊巨獸', desc: '每 6 秒撲上去拍一掌', icon: 'bear', base: 90000, c: [.6, 3.6], f: l => l ? grow(.2, 1.2)(l - 1) : 0, show: v => v ? '重擊傷害 ×' + v.toFixed(1) : '還沒來', req: s => s.shop[2].h },
+  { id: 'powl', tab: 7, cur: 'coin', name: '雪鴞', eff: '雪鴞：巨獸受傷更重', desc: '在頭上盤旋，全隊傷害都算', icon: 'owl', base: 400000, c: [.6, 3.6], max: 25, f: l => .06 * l, show: v => v ? '全部傷害 +' + Math.round(v * 100) + '%' : '還沒來', req: s => s.shop[3].h },
 ];
-const TABS = ['廚師', '隊伍', '營地', '生意', '遷營', '林場', '工程'];
+/* 補給：花銀魚立刻生效。價格跟著收入走，sec=幾秒的收入 */
+const SUPPLY = [
+  { id: 'bomb', name: '炸肉桶', icon: 'barrel', base: 60, sec: 14, cd: 20, at: 0, note: '直接炸掉巨獸一截血' }, { id: 'wind', name: '收肉旋風', icon: 'wind', base: 40, sec: 8, cd: 25, at: 0, note: '滿地的肉一次收光，再多五成' },
+  { id: 'ad', name: '發傳單', icon: 'shout', base: 60, sec: 12, cd: 75, at: 4, note: '客人馬上湧進來 22 秒' }, { id: 'feast', name: '全員大餐', icon: 'pot', base: 80, sec: 20, cd: 60, note: '大家加速 15 秒' },
+];
+const TABS = ['廚師', '隊伍', '營地', '生意', '遷營', '林場', '工程', '夥伴'];
 
 /* 遷營後永久保留的加成，用獸骨買 */
 const PERKS = [
