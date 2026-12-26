@@ -170,7 +170,7 @@ function introduce() {
   else {
     const fresh = Object.keys(FEATURE_TIPS).find((name) => !store.seen[name] && FEATURE_TIPS[name].found(game.level));
     if (!fresh) return;
-    store.seen[fresh] = true;
+    scene.introduced = fresh;
     showTip(FEATURE_TIPS[fresh].text);
   }
 }
@@ -288,6 +288,7 @@ function tapCar(id) {
   scene.hintCar = -1;
   scene.stuckShown = false;
   scene.settled = false;
+  if (scene.introduced) store.seen[scene.introduced] = true;
   sendOff(id, result.slot, airlift);
   if (result.follower) sendOff(result.follower.id, result.follower.slot, false);
   (airlift ? sounds.tool : sounds.drive)();

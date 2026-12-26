@@ -356,6 +356,16 @@ async function heldVehicles() {
   }
 }
 
+async function hintSurvivesReopening() {
+  const page = await openPage('./', undefined, `localStorage.getItem('bus-sort-save-v1') || localStorage.setItem('bus-sort-save-v1', JSON.stringify({ number: 6, frontier: 6, sound: false }))`);
+  const hint = () => page.evaluate(`document.getElementById('tip').hidden ? '' : document.getElementById('tip').textContent`);
+  check((await hint()).includes('左右都有人'), 'no hint on the first level with two roads');
+  await page.go('./');
+  await sleep(500);
+  check((await hint()).includes('左右都有人'), 'hint lost after reopening an untouched level');
+  check(!page.errors.length, page.errors.join('\n'));
+}
+
 async function themes() {
   const page = await openPage('./', undefined, seed(24));
   const seen = () => page.evaluate(`(() => {
@@ -491,6 +501,7 @@ async function worksOffline() {
 }
 
 const scenarios = {
+  'hint survives reopening': hintSurvivesReopening,
   'frozen and linked cars explain themselves': heldVehicles,
   'backup and new icon': backups,
   ...(base.startsWith('https:') && { 'offline': worksOffline }),

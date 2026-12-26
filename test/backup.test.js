@@ -20,3 +20,8 @@ test('restoring never lowers a result', () => {
   mergeProgress(store, { frontier: 4, stars: { 1: 1, 2: 2, 10: 1 } });
   assert.deepEqual(store, { frontier: 11, stars: { 1: 3, 2: 2, 10: 1 } });
 });
+
+test('a backup stays readable after playing past the last listed level', () => {
+  const backup = decodeProgress(encodeProgress({ frontier: 10002, stars: { 9999: 3, 10000: 3, 10001: 2 } }));
+  assert.deepEqual(backup, { frontier: 10000, stars: { 9999: 3 } });
+});

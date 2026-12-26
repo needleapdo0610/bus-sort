@@ -5,12 +5,12 @@ const FORMAT = /progress=(\d{1,5})((?:\.\d{1,4}-[1-3]+)*)(?![\w.-])/;
 export function encodeProgress({ frontier, stars }) {
   const runs = [];
   let previous = NaN;
-  for (const number of Object.keys(stars).map(Number).sort((a, b) => a - b)) {
+  for (const number of Object.keys(stars).map(Number).filter((n) => n <= LAST_LEVEL).sort((a, b) => a - b)) {
     if (number !== previous + 1) runs.push(`.${number}-`);
     runs[runs.length - 1] += stars[number];
     previous = number;
   }
-  return `progress=${frontier}${runs.join('')}`;
+  return `progress=${Math.min(frontier, LAST_LEVEL + 1)}${runs.join('')}`;
 }
 
 export function decodeProgress(text) {
