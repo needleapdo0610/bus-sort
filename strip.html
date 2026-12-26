@@ -41,7 +41,7 @@ f.onload = async () => {
   }
   const r2 = row('乘客上車（車格，每格約 150 毫秒）');
   for (let i = 0; i < 12; i++) { step(150); grab(r2, `${t += 150}`, last.x, last.y + 10); }
-  const blocked = g.level.cars.map((_, i) => i).filter((i) => g.status[i] === 0 && !g.canMove(i) && !g.isLocked(i) && !g.iceLeft(i));
+  const blocked = g.level.cars.map((_, i) => i).filter((i) => g.status[i] === 1 && !g.canMove(i) && !g.isLocked(i) && !g.iceLeft(i));
   if (blocked.length) {
     const bid = blocked[0], car = b.renderer.lotPose(g.level.cars[bid]);
     const r3 = row('點到被擋住的車：往前撞一下、被撞的車晃一下');
