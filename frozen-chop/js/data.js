@@ -48,14 +48,14 @@ const POT = { id: 'pot', name: '大火鍋', at: [0, 5.9], base: 900, g: 3.4, ico
 
 /* 主角的三種打法。cd=出手間隔倍率, dmg=單下倍率, reach=離巨獸多遠打得到 */
 const WEAPONS = [
-  { id: 'blade', name: '菜刀', icon: 'cleaver', cd: 1, dmg: 1, reach: 1.75, note: '貼身連砍，越砍越痛' },
-  { id: 'axe', name: '巨斧', icon: 'axe', cd: 1.7, dmg: 2.05, reach: 1.95, note: '一下很重，砍樹一次劈一片', req: s => s.pads.forest },
+  { id: 'blade', name: '菜刀', icon: 'cleaver', cd: .9, dmg: 1, reach: 1.95, note: '越砍越痛，連 24 刀進入亂斬' },
+  { id: 'axe', name: '巨斧', icon: 'axe', cd: 1.45, dmg: 1.85, reach: 2.2, note: '每 3 下一記重劈，12 下進入旋風斬', req: s => s.pads.forest },
   { id: 'gun', name: '獵槍', icon: 'gun', cd: .95, dmg: .28, reach: 7.8, note: '每 6 發轟一記大的，連打 18 發進入狂射', req: s => s.pads.gun },
 ];
 
 /* 圖騰柱：吃木材的無限踏板，全員傷害往上疊 */
-/* 獵槍狂射：打滿 need 發，接下來 sec 秒射速乘 rate */
-const RAGE = { need: 18, sec: 5, rate: 2.4, dmg: .85 };
+/* 大招：打滿 need 下，接下來 sec 秒出手速度乘 rate */
+const RAGE = { blade: { need: 24, name: '亂斬' }, axe: { need: 12, name: '旋風斬' }, gun: { need: 18, name: '狂射' }, sec: 5, rate: 2.4, dmg: .85 };
 const TOTEM = { id: 'totem', name: '圖騰柱', at: [3.0, 6.7], base: 320, g: 2.7, cur: 'wood', icon: 'totem' };
 
 /* 升級。cost = base * g^Lv */
@@ -65,7 +65,7 @@ const UPS = [
   { id: 'dmg', tab: 0, name: '武藝', icon: 'cleaver', base: 14, g: 1.235, f: l => Math.pow(1.16, l) * Math.pow(1.6, Math.floor(l / 10)), show: mul, note: '每 10 級威力大跳一階' },
   { id: 'aspd', tab: 0, name: '手速', icon: 'speed', base: 45, g: 1.62, max: 15, f: l => Math.pow(1.05, l), show: pct },
   { id: 'bag', tab: 0, name: '疊肉高手', icon: 'bag', base: 25, g: 1.5, max: 25, f: l => .03 * l, show: v => '疊滿百片 +' + Math.round(v * 100) + '%', note: '背架沒有上限，疊越高新撿的肉越值錢' },
-  { id: 'combo', tab: 0, name: '連砍', icon: 'cleaver', base: 60, g: 1.7, max: 12, f: l => .3 + .06 * l, show: v => '菜刀最多 +' + Math.round(v * 100) + '%', note: '用菜刀連續砍，傷害一路往上疊' },
+  { id: 'combo', tab: 0, name: '連砍', icon: 'cleaver', base: 60, g: 1.7, max: 12, f: l => .3 + .08 * l, show: v => '菜刀最多 +' + Math.round(v * 100) + '%', note: '用菜刀連續砍，傷害一路往上疊' },
   { id: 'multi', tab: 0, name: '霰彈', icon: 'gun', base: 260, g: 3.2, max: 5, f: l => 4 + l, show: v => '獵槍一次 ' + v + ' 發', req: s => s.pads.gun },
   { id: 'spd', tab: 0, name: '雪靴', icon: 'boot', base: 40, g: 1.7, max: 14, f: l => 1 + .045 * l, show: pct },
   { id: 'mag', tab: 0, name: '吸肉圍巾', icon: 'magnet', base: 35, g: 1.8, max: 10, f: l => 3.0 + .35 * l, show: v => v.toFixed(1) + ' 步' },

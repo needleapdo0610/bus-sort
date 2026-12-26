@@ -8,16 +8,21 @@
   let gl; try { gl = cv.getContext('webgl', { antialias: true, alpha: false, powerPreference: 'high-performance' }); } catch (e) { gl = null; } if (!gl) { fail('這個瀏覽器沒有開啟 3D 繪圖（WebGL），換 Safari 或 Chrome 再試'); return; }
   const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
   const snd = new Sound();
-  const size = () => { W = innerWidth; Hh = innerHeight; dpr = Math.min(devicePixelRatio || 1, 2.5) * q; const hd = Math.min(devicePixelRatio || 1, 2.5); cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr); hv.width = Math.round(W * hd); hv.height = Math.round(Hh * hd); hv._d = hd; if (game) { const cs = getComputedStyle($('safe')); game.hud.safe = { t: parseFloat(cs.paddingTop) || 0, b: parseFloat(cs.paddingBottom) || 0 }; } };
+  /* 解析度：先看螢幕，再壓在大約 260 萬像素內；大螢幕多畫的像素看不太出來，卻會讓畫面變慢 */
+  const size = () => { W = innerWidth; Hh = innerHeight; const sd = devicePixelRatio || 1; dpr = Math.min(sd, 2.5, Math.max(1, Math.sqrt(2.6e6 / (W * Hh)))) * q; const hd = Math.min(sd, 2); cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr); hv.width = Math.round(W * hd); hv.height = Math.round(Hh * hd); hv._d = hd; if (game) { const cs = getComputedStyle($('safe')); game.hud.safe = { t: parseFloat(cs.paddingTop) || 0, b: parseFloat(cs.paddingBottom) || 0 }; } };
   const away = (sec) => { const o = game.sim.offline(sec); if (o) game.hud.modal = { k: 'off', o }; };
   const start = () => {
     const s = load(); try { game = new Game(gl, s, mk, snd); } catch (e) { console.error(e); fail('畫面啟動失敗，重新整理再試一次'); return; } window.__game = game; game.dirty = save; game.wipe = save; size(); if (s && s.t) away((Date.now() - s.t) / 1000); $('load').hidden = true; requestAnimationFrame(loop);
-    const f = document.fonts; if (f && f.load) Promise.all([f.load('900 20px GoRound', '砍肉'), f.load('700 20px GoRound', '砍肉')]).then(() => { game.view.cells = {}; game.view.paintAtlas(true); game.gfx.texture(game.view.cv, game.view.tex); }).catch(() => { });
+    const f = document.fonts; if (f && f.load) Promise.all([f.load('900 20px GoRound', '砍肉'), f.load('700 20px GoRound', '砍肉')]).then(() => { game.view.cells = {}; game.view.paintAtlas(true); game.gfx.texture(game.view.cv, game.view.tex); game.hud.sp.clear(); }).catch(() => { });
   };
-  let last = 0, acc = 0, slowN = 0, fastN = 0, sv = 0;
+  let last = 0, acc = 1 / 60, slowN = 0, sv = 0, lock = false, chk = null;
   const loop = (t) => {
-    requestAnimationFrame(loop); const raw = (t - last) / 1000; last = t; if (!raw || raw > 1 || document.hidden) return; keys(); game.step(raw); game.view.render(cv.width, cv.height); game.hud.draw(hc, W, Hh, hv._d);
-    acc += (raw - acc) * .05; if (acc > .0235) { if (++slowN > 70 && q > .55) { q = Math.max(.55, q - .15); slowN = 0; if (q < .75) game.gfx.setShadow(1024); size(); } } else slowN = Math.max(0, slowN - 1); void fastN; sv += raw; if (sv > 8) { sv = 0; save(); }
+    requestAnimationFrame(loop); const raw = (t - last) / 1000; last = t; if (!raw || raw > 1 || document.hidden) return; acc += (raw - acc) * .05;
+    keys(); game.step(Math.abs(raw - acc) < .006 ? acc : raw); game.view.render(cv.width, cv.height); game.hud.draw(hc, W, Hh, hv._d); // 間隔的小抖動抹平，移動才滑順
+    /* 跟不上 60 格就把解析度往下調一級；調了也沒變快（例如省電模式固定 30 格）就調回來，不白白變糊 */
+    if (chk) { if (++chk.n > 90) { if (acc > chk.a * .94) { q = chk.q; lock = true; game.gfx.setShadow(chk.s); size(); } chk = null; } }
+    else if (acc > .0192 && !lock) { if (++slowN > 45 && q > .55) { chk = { a: acc, q, s: game.gfx.ss, n: 0 }; q = Math.max(.55, q - .15); slowN = 0; if (q < .8) game.gfx.setShadow(1024); size(); } } else slowN = Math.max(0, slowN - 1);
+    sv += raw; if (sv > 8) { sv = 0; save(); }
   };
   /* 輸入：手指拖曳搖桿，或方向鍵 / WASD */
   const J = { id: null }, kd = {}; const setJ = (x, y) => { let dx = x - J.x, dy = y - J.y, l = Math.hypot(dx, dy); if (l > 54) { J.x += dx / l * (l - 54); J.y += dy / l * (l - 54); dx = dx / l * 54; dy = dy / l * 54; l = 54; } const m = l < 6 ? 0 : Math.min(1, l / 40), nx = l ? dx / l * m : 0, ny = l ? dy / l * m : 0; game.input.x = nx; game.input.z = ny; game.hud.joy = { x: J.x, y: J.y, dx: l ? dx / 54 : 0, dy: l ? dy / 54 : 0 }; };

@@ -20,3 +20,9 @@ test('三種武器都打得到巨獸也砍得了樹，獵槍隊站在後面', ()
   }
   const s = new Sim(null); s.s.wep = 'gun'; assert.equal(s.wep().id, 'blade'); assert.equal(s.setWep('gun'), false);
 });
+test('刀、斧、槍打滿都會進大招，時間到會結束，換武器會歸零', () => {
+  for (const [w, r] of [['blade', 1.2], ['axe', 1.2], ['gun', 6]]) {
+    const ev = []; const s = new Sim(null, (e) => ev.push(e)); s.s.pads.forest = s.s.pads.gun = 1; s.load(s.s); s.setWep(w); s.b.max = s.b.hp = 1e12; s.p.z = s.p.pz = -19 + 3 * s.b.size + r; let t = 0; for (; t < 20 && !s.p.rage; t += 1 / 60) { s.b.cd = 9; s.step(1 / 60, { x: 0, z: 0 }); } assert.ok(s.p.rage > 0 && t < 16, w + ' 沒進大招 ' + t);
+    for (let k = 0; k < 330; k++) { s.b.cd = 9; s.step(1 / 60, { x: 0, z: 0 }); } assert.ok(ev.includes('rageEnd')); s.p.heat = 5; s.setWep(w === 'gun' ? 'axe' : 'gun'); assert.equal(s.p.heat, 0);
+  }
+});

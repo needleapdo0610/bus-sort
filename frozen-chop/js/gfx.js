@@ -173,10 +173,15 @@ class Gfx {
     for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { a[i * 9 + k] = g.p[i * 3 + k]; a[i * 9 + 3 + k] = g.n[i * 3 + k]; a[i * 9 + 6 + k] = g.c[i * 3 + k]; }
     const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW);
     const big = n > 65535, eb = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, eb); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, big ? new Uint32Array(g.i) : new Uint16Array(g.i), gl.STATIC_DRAW);
-    const m = { vb, eb, ct: g.i.length, it: big ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, a: new Float32Array(16 * 8), n: 0, off: 0, cast: opt.cast !== false, ground: !!opt.ground };
+    const m = { vb, eb, ct: g.i.length, it: big ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, a: new Float32Array(16 * 8), n: 0, off: 0, cast: opt.cast !== false, ground: !!opt.ground, r: 0, cx: 0, cy: 0, cz: 0 };
+    { const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const v = g.p[i * 3 + k]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; } m.cx = (lo[0] + hi[0]) / 2; m.cy = (lo[1] + hi[1]) / 2; m.cz = (lo[2] + hi[2]) / 2; m.r = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2; }
     this.meshes.push(m); return m;
   }
+  /* 不在畫面裡（連影子也照不進來）的東西就不送去畫 */
   draw(m, x, r = 1, g = 1, b = 1, glow = 0) {
+    const q = x.m, V = this.VP, X = q[0] * m.cx + q[1] * m.cy + q[2] * m.cz + q[3], Y = q[4] * m.cx + q[5] * m.cy + q[6] * m.cz + q[7], Z = q[8] * m.cx + q[9] * m.cy + q[10] * m.cz + q[11];
+    const sc = Math.sqrt(Math.max(q[0] * q[0] + q[4] * q[4] + q[8] * q[8], q[1] * q[1] + q[5] * q[5] + q[9] * q[9], q[2] * q[2] + q[6] * q[6] + q[10] * q[10])), R = m.r * sc * 2.1 + 1.6, w = V[3] * X + V[7] * Y + V[11] * Z + V[15] + R;
+    if (w < 0 || Math.abs(V[0] * X + V[4] * Y + V[8] * Z + V[12]) > w + R * this.cx || Math.abs(V[1] * X + V[5] * Y + V[9] * Z + V[13]) > w + R * this.cy) return;
     if (m.n * 16 >= m.a.length) { const o = m.a; m.a = new Float32Array(o.length * 2); m.a.set(o); }
     const o = m.n++ * 16, a = m.a, s = x.m; for (let i = 0; i < 12; i++) a[o + i] = s[i]; a[o + 12] = r; a[o + 13] = g; a[o + 14] = b; a[o + 15] = glow;
   }
@@ -190,7 +195,7 @@ class Gfx {
     const c = Math.cos(roll), s = Math.sin(roll), R = this.R.map((v, i) => v * c + this.U[i] * s), U = this.U.map((v, i) => v * c - this.R[i] * s);
     const row = [[...R.map(v => v * f / asp), 0], [...U.map(v => v * f), 0], null, null]; const dt = (a) => -(a[0] * e[0] + a[1] * e[1] + a[2] * e[2]); row[0][3] = dt(row[0]); row[1][3] = dt(row[1]);
     const A = (fa + n) / (n - fa), B = 2 * fa * n / (n - fa); row[2] = [F[0] * A, F[1] * A, F[2] * A, dt(F) * A + B]; row[3] = [-F[0], -F[1], -F[2], -dt(F)];
-    for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) V[k * 4 + r] = row[r][k];
+    for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) V[k * 4 + r] = row[r][k]; this.cx = Math.hypot(V[0], V[4], V[8]); this.cy = Math.hypot(V[1], V[5], V[9]);
   }
   project(x, y, z) { const V = this.VP, w = V[3] * x + V[7] * y + V[11] * z + V[15]; return [(V[0] * x + V[4] * y + V[8] * z + V[12]) / w, (V[1] * x + V[5] * y + V[9] * z + V[13]) / w, w]; }
   light(tx, tz, hw, hh) {
