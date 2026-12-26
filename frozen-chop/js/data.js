@@ -84,7 +84,7 @@ const CURN = { meat: '肉', coin: '銀魚', wood: '木材', bone: '獸骨' }, CU
 /* 每座營地的特色：搬家時三選一 */
 const CAMPS = [
   { name: '起點營地', note: '沒有特別的加成' }, { name: '銀魚漁港', icon: 'coin', note: '銀魚收入 +80%，巨獸血量 +30%', coin: 1.8, hp: 1.3 }, { name: '黑森林', icon: 'tree', note: '木材 +100%，隊員攻擊力 +25%，肉價 -15%', wood: 2, ad: 1.25, meat: .85 }, { name: '獸王谷', icon: 'cleaver', note: '肉價 +80%，巨獸血量 +60%', meat: 1.8, hp: 1.6 },
-  { name: '商隊大道', icon: 'shop', note: '客人速度 +40%，隊員攻擊力 -10%', lure: 1.4, ad: .9 }, { name: '古戰場', icon: 'recruit', note: '隊員攻擊力 +60%，你的攻擊力 -25%', ad: 1.6, pd: .75 }, { name: '獨行雪嶺', icon: 'gun', note: '你的攻擊力 +120%，隊員攻擊力 -25%', pd: 2.2, ad: .75 }, { name: '骨頭荒原', icon: 'bone', note: '獸王多掉一倍獸骨，巨獸血量 +40%', bone: 2, hp: 1.4 }, { name: '工匠聚落', icon: 'hauler', note: '工人速度 +35%，銀魚收入 -15%', work: 1.35, coin: .85 },
+  { name: '商隊大道', icon: 'shop', note: '客人購買量 +40%，隊員攻擊力 -10%', lure: 1.4, ad: .9 }, { name: '古戰場', icon: 'recruit', note: '隊員攻擊力 +60%，你的攻擊力 -25%', ad: 1.6, pd: .75 }, { name: '獨行雪嶺', icon: 'gun', note: '你的攻擊力 +120%，隊員攻擊力 -25%', pd: 2.2, ad: .75 }, { name: '骨頭荒原', icon: 'bone', note: '獸王多掉一倍獸骨，巨獸血量 +40%', bone: 2, hp: 1.4 }, { name: '工匠聚落', icon: 'hauler', note: '工人速度 +35%，銀魚收入 -15%', work: 1.35, coin: .85 },
 ];
 const SHOPC = [.4, 4.6]; // 擴店的價格曲線
 const shopMul = l => 1 + .2 * Math.pow(l, 1.2) + .6 * Math.floor(l / 5); // 每 5 級多一名店員，再多一截收入
@@ -136,7 +136,7 @@ const UPS = [
   { id: 'price', tab: 3, cur: 'coin', name: '招牌貨色', eff: '提高商品售價', desc: '所有店的銀魚收入都增加', icon: 'dish', base: 12, c: [.25, 5], f: grow(.08), show: mul },
   { id: 'gspd', tab: 3, cur: 'coin', name: '大烤架', eff: '提高烤肉速度', desc: '市集烤肉和出菜更快', req: s => s.pads.market, icon: 'fire', base: 15, g: 1.55, max: 15, f: l => 1 + .14 * l, show: pct },
   { id: 'nserve', tab: 3, cur: 'coin', name: '加雇市集人手', eff: '增加市集員工', desc: '一組是送肉工和跑堂各一名', icon: 'waiter', base: 60, g: 4, max: 3, f: l => 1 + l, show: v => v + ' 組', req: s => s.pads.waiter },
-  { id: 'lure', tab: 3, cur: 'coin', name: '叫賣大聲公', eff: '提高客人速度', desc: '商店街走路和結帳都更快', icon: 'shout', base: 25, g: 1.6, max: 15, f: l => 1 + .1 * l, show: pct, req: s => s.pads.street },
+  { id: 'lure', tab: 3, cur: 'coin', name: '叫賣大聲公', eff: '提高客人購買量', desc: '商店街每位客人買更多份', icon: 'shout', base: 25, g: 1.6, max: 15, f: l => 1 + .1 * l, show: pct, req: s => s.pads.street },
   { id: 'nport', tab: 3, cur: 'coin', name: '加雇補貨工', eff: '增加補貨工', desc: '店裡不缺貨', icon: 'porter', base: 300, g: 3, max: 5, f: l => 1 + l, show: v => v + ' 名', req: s => s.pads.porter },
   { id: 'ncol', tab: 3, cur: 'coin', name: '加雇收帳員', eff: '增加收帳員', desc: '更快把錢收回來', icon: 'cashier', base: 400, g: 4, max: 2, f: l => 1 + l, show: v => v + ' 名', req: s => s.pads.cashier },
   { id: 'crit', tab: 3, cur: 'coin', name: '弱點圖鑑', eff: '提高爆擊機率', desc: '爆擊時傷害三倍，全隊都算', icon: 'eye', base: 20, g: 1.5, max: 20, f: l => .02 * l, show: v => Math.round(v * 100) + '% 機率' },
