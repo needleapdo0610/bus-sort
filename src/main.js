@@ -12,11 +12,11 @@ import { setSoundEnabled, sounds, unlockAudio } from './audio.js';
 
 const SAVE_KEY = 'bus-sort-save-v1';
 const BOARD_FORMAT = 4;
-const ROW_TIME = 140;
-const HURRY_ROW_TIME = 65;
+const ROW_TIME = 240;
+const HURRY_ROW_TIME = 120;
 const QUIET_ROWS = 2;
 const TOP_SPEED = 3;
-const COMBO_TIME = 3000;
+const COMBO_TIME = 5000;
 const FINALE_TIME = 750;
 const STAR_DELAYS = [0.35, 0.6, 0.85];
 const JOURNEY = 10;
