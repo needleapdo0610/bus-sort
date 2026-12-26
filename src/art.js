@@ -209,9 +209,9 @@ function paintArrow(ctx, x, half, reach, outline) {
   ctx.fill();
 }
 
-function paintQuestionMark(ctx, x, heading, size, outline) {
+function paintQuestionMark(ctx, x, heading, size, outline, y = 0) {
   ctx.save();
-  ctx.translate(x, 0);
+  ctx.translate(x, y);
   ctx.rotate(-heading);
   ctx.font = `900 ${size}px ui-rounded, system-ui`;
   ctx.textAlign = 'center';
@@ -228,7 +228,7 @@ function paintQuestionMark(ctx, x, heading, size, outline) {
 export const PERSON_SIZE = { width: 26, height: 36 };
 
 export function paintPerson(ctx, color, step) {
-  const paint = PALETTE[color];
+  const paint = PALETTE[color] ?? MYSTERY;
   const swing = [0, 1, 0, -1][step];
   const bob = step % 2 ? -0.9 : 0;
   ctx.beginPath();
@@ -256,6 +256,7 @@ export function paintPerson(ctx, color, step) {
   head.addColorStop(0.78, paint.top);
   head.addColorStop(1, paint.side);
   fillRound(ctx, -8.1, -15.4, 16.2, 16, 6.6, head);
+  if (paint === MYSTERY) paintQuestionMark(ctx, 0.2, 0, 12, MYSTERY.dark, -7.4);
 }
 
 export function paintPuff(ctx, r) {
@@ -308,6 +309,81 @@ export function paintBadge(ctx, kind, pair, r) {
     ctx.lineTo(r * 0.28, r * 0.2);
     ctx.stroke();
   }
+}
+
+export function paintIce(ctx, { length, width, heading, left }) {
+  ctx.save();
+  ctx.rotate(heading);
+  const [w, h] = [length + 5, width + 5];
+  fillRound(ctx, -w / 2, -h / 2, w, h, width * 0.22, 'rgba(160,220,255,.5)');
+  ctx.strokeStyle = '#f2fbff';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.beginPath();
+  for (const x of [-0.36, -0.24, 0.3]) {
+    ctx.moveTo(w * x, -h * 0.34);
+    ctx.lineTo(w * (x + 0.1), h * 0.3);
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,.75)';
+  ctx.lineWidth = Math.max(1.5, width * 0.07);
+  ctx.lineCap = 'round';
+  ctx.stroke();
+  ctx.restore();
+  const r = Math.max(8.5, width * 0.36);
+  fillCircle(ctx, 0, 0, r, '#fff');
+  fillCircle(ctx, 0, 0, r - 1.8, '#1f7fd1');
+  ctx.font = `900 ${r * 1.25}px ui-rounded, system-ui`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fff';
+  ctx.fillText(String(left), 0, r * 0.08);
+}
+
+export function paintChain(ctx, from, to, size) {
+  const length = Math.hypot(to.x - from.x, to.y - from.y);
+  const links = Math.max(2, Math.round(length / (size * 2.1)));
+  ctx.save();
+  ctx.translate(from.x, from.y);
+  ctx.rotate(Math.atan2(to.y - from.y, to.x - from.x));
+  for (const [color, line] of [[INK, size * 1.15], ['#ffd23f', size * 0.55]]) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = line;
+    for (let i = 0; i < links; i++) {
+      const flat = i % 2 ? 0.25 : 0.62;
+      ctx.beginPath();
+      ctx.ellipse(((i + 0.5) / links) * length, 0, size * 1.3, size * flat, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  for (const x of [0, length]) {
+    fillCircle(ctx, x, 0, size * 1.35, INK);
+    fillCircle(ctx, x, 0, size * 0.85, '#ffd23f');
+  }
+  ctx.restore();
+}
+
+export function paintBarrier(ctx, wide) {
+  const w = wide + 8;
+  fillRound(ctx, -w / 2, -1, w, 10, 5, 'rgba(30,35,60,.35)');
+  ctx.save();
+  roundRect(ctx, -w / 2, -5, w, 10, 5);
+  ctx.clip();
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-w / 2, -5, w, 10);
+  ctx.fillStyle = '#ee3f49';
+  for (let x = -w / 2 - 6; x < w / 2; x += 18) {
+    ctx.beginPath();
+    ctx.moveTo(x, 5);
+    ctx.lineTo(x + 6, -5);
+    ctx.lineTo(x + 15, -5);
+    ctx.lineTo(x + 9, 5);
+    ctx.fill();
+  }
+  ctx.restore();
+  roundRect(ctx, -w / 2, -5, w, 10, 5);
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2;
+  ctx.stroke();
 }
 
 export function paintGarage(ctx, angle, scale, remaining) {
@@ -425,7 +501,7 @@ const SCENERY = {
   },
 };
 
-export function paintField(ctx, { width, height, ring, road, yardTop, lotTop, theme }) {
+export function paintField(ctx, { width, height, ring, roads, yardTop, lotTop, theme }) {
   const look = SCENERY[theme];
   const grass = gradient(ctx, 0, 0, 0, lotTop, ...look.grass);
   ctx.fillStyle = grass;
@@ -453,12 +529,14 @@ export function paintField(ctx, { width, height, ring, road, yardTop, lotTop, th
     ctx.ellipse(cx, cy, outerX + grow, outerY + grow, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillRect(cx - gate - grow, cy + outerY * 0.8, (gate + grow) * 2, yardTop - cy - outerY * 0.8 + 8);
-    ctx.beginPath();
-    road.points.forEach((p) => ctx.lineTo(p.x, p.y));
-    ctx.lineWidth = road.width + grow * 2;
-    ctx.lineCap = 'butt';
-    ctx.lineJoin = 'round';
-    ctx.stroke();
+    for (const road of roads) {
+      ctx.beginPath();
+      road.points.forEach((p) => ctx.lineTo(p.x, p.y));
+      ctx.lineWidth = road.width + grow * 2;
+      ctx.lineCap = 'butt';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+    }
     traceYard(ctx, width, yardTop, lotTop);
     if (grow) {
       ctx.lineWidth = grow * 2;

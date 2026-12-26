@@ -1,5 +1,5 @@
 import { BASE_SLOTS, Game, LANES, MAX_SLOTS, STATUS } from './engine.js';
-import { FEATURE_LEVELS, TIERS, generateLevel, tierOf } from './generator.js';
+import { TIERS, generateLevel, tierOf } from './generator.js';
 import { CAR_TYPES, carBox, freeDistance, garageBox } from './geometry.js';
 import { shuffleCarColors } from './bots.js';
 import { createRng } from './rng.js';
@@ -29,6 +29,16 @@ const SMOKE_GAP = 7;
 const NOT_ENTERED = -1;
 const LEAD_PASSED = -2;
 
+const FEATURE_TIPS = {
+  link: { found: ({ cars }) => cars.some((car) => car.linkedTo !== undefined), text: '連結車：兩台會一起開走，需要 2 個空車格' },
+  lock: { found: ({ cars }) => cars.some((car) => car.lockedBy !== undefined), text: '上鎖的車：先開走帶同色鑰匙的車才能解鎖' },
+  masks: { found: (level) => level.masks?.length > 0, text: '神秘乘客：走進輪盤後才會露出顏色' },
+  ice: { found: ({ cars }) => cars.some((car) => car.ice), text: '冰凍車：每開走一台車，數字減 1，歸零才能開' },
+  garage: { found: ({ garages }) => garages.length > 0, text: '車庫：門口的車開走，就會再開出下一台' },
+  mystery: { found: ({ cars }) => cars.some((car) => car.mystery), text: '神秘車：前方清空後才會露出顏色' },
+  twoRoads: { found: (level) => level.leftCount > 0, text: '左右都有人：左邊全部走完，右邊才會進場' },
+};
+
 const $ = (id) => document.getElementById(id);
 const renderer = new Renderer($('stage'));
 const previewLevel = Number(new URLSearchParams(location.search).get('level')) || 0;
@@ -40,7 +50,7 @@ let lastFrame = 0;
 let running = false;
 
 function readSave() {
-  const fresh = { number: 1, sound: true, speed: 1, theme: 'light', boosters: 0, bestCombo: 0, stars: {} };
+  const fresh = { number: 1, sound: true, speed: 1, theme: 'light', boosters: 0, bestCombo: 0, stars: {}, seen: {} };
   try {
     return { ...fresh, ...JSON.parse(localStorage.getItem(SAVE_KEY)) };
   } catch {
@@ -136,7 +146,7 @@ function begin(nextGame) {
   game.settleTransit();
   const fresh = game.head === 0;
   scene = {
-    game, time: 0, ringPhase: 0, entering: new Set(), roadOffset: fresh ? ROAD_ROWS : 0, runningIn: fresh, leadCell: NOT_ENTERED, quietRows: 0,
+    game, time: 0, ringPhase: 0, entering: new Set(), roadSide: game.fromLeft() ? 'left' : 'right', roadOffset: fresh ? ROAD_ROWS : 0, runningIn: fresh, leadCell: NOT_ENTERED, quietRows: 0,
     settled: false, nudges: new Map(), bumps: [], movers: [], leaving: [], walkers: [], boarding: new Map(), puffs: [], confetti: [], shouts: [], combo: 0, lastFull: -Infinity,
     picking: false, hintCar: -1, finished: false, stuckShown: false,
   };
@@ -157,9 +167,12 @@ function introduce() {
     scene.hintCar = game.movableCars().find((id) => game.colors[id] === game.queue[0]) ?? game.movableCars()[0];
     showTip('點車開出去，乘客繞到出口就會上同色的車');
   } else if (number === 2) showTip(`車格只有 ${BASE_SLOTS} 個，先開輪盤上人最多的顏色`);
-  else if (number === FEATURE_LEVELS.mystery) showTip('神秘車：前方清空後才會露出顏色');
-  else if (number === FEATURE_LEVELS.garage) showTip('車庫：門口的車開走，就會再開出下一台');
-  else if (number === FEATURE_LEVELS.lock) showTip('上鎖的車：先開走帶同色鑰匙的車才能解鎖');
+  else {
+    const fresh = Object.keys(FEATURE_TIPS).find((name) => !store.seen[name] && FEATURE_TIPS[name].found(game.level));
+    if (!fresh) return;
+    store.seen[fresh] = true;
+    showTip(FEATURE_TIPS[fresh].text);
+  }
 }
 
 function showTip(text) {
@@ -265,7 +278,6 @@ function closeDialog() {
 
 function tapCar(id) {
   const airlift = scene.picking;
-  const from = renderer.lotPose(game.level.cars[id]);
   const result = game.dispatch(id, { airlift });
   if (!result.ok) return refuse(id, result.reason);
   if (airlift) {
@@ -276,26 +288,40 @@ function tapCar(id) {
   scene.hintCar = -1;
   scene.stuckShown = false;
   scene.settled = false;
-  scene.nudges.delete(id);
-  scene.bumps = scene.bumps.filter((b) => b.id !== id);
-  const mover = { id, airlift, slot: result.slot, from, slotCount: 0, travelled: 0, age: 0, smoked: 0, pose: { ...from } };
-  planRoute(mover);
-  scene.movers.push(mover);
-  if (!airlift) for (let i = 0; i < 6; i++) puff(from.x, from.y, { spread: 9, size: 6, life: 420 });
+  sendOff(id, result.slot, airlift);
+  if (result.follower) sendOff(result.follower.id, result.follower.slot, false);
   (airlift ? sounds.tool : sounds.drive)();
   save();
   wake();
 }
 
+function sendOff(id, slot, airlift) {
+  const from = renderer.lotPose(game.level.cars[id]);
+  scene.nudges.delete(id);
+  scene.bumps = scene.bumps.filter((b) => b.id !== id);
+  const mover = { id, airlift, slot, from, slotCount: 0, travelled: 0, age: 0, smoked: 0, pose: { ...from } };
+  planRoute(mover);
+  scene.movers.push(mover);
+  if (!airlift) for (let i = 0; i < 6; i++) puff(from.x, from.y, { spread: 9, size: 6, life: 420 });
+}
+
+const REFUSALS = {
+  full: '車格滿了，先載完人或加車格',
+  pair: '連結車要一起停，需要 2 個空車格',
+  linked: '連在一起的另一台車還出不去',
+};
+
 function refuse(id, reason) {
-  if (reason === 'full') return toast('車格滿了，先載完人或加車格');
+  if (reason === 'full' || reason === 'pair') return toast(REFUSALS[reason]);
+  if (reason === 'linked') toast(REFUSALS.linked);
+  if (reason === 'frozen') toast(`還凍著，再開走 ${game.iceLeft(id)} 台車才會融化`);
   if (reason === 'locked') {
     toast('這台車上鎖了，先開走帶鑰匙的車');
   }
   const car = game.level.cars[id];
   const obstacles = game.level.cars.filter((_, other) => other !== id && game.status[other] === STATUS.LOT).map((c) => carBox(c));
   obstacles.push(...game.level.garages.map((g) => garageBox(g)));
-  const gap = reason === 'locked' ? 1 : freeDistance(car, obstacles);
+  const gap = reason !== 'blocked' ? 1 : freeDistance(car, obstacles);
   scene.bumps = scene.bumps.filter((b) => b.id !== id);
   scene.bumps.push({ id, reach: Math.max(3, gap * renderer.scale), t: 0 });
   sounds.bump();
@@ -443,7 +469,12 @@ function advanceLeaving(car, dt) {
 }
 
 function turnRing() {
-  const { boarded, entered } = game.turnRing();
+  const { boarded, entered, left } = game.turnRing();
+  if (entered.length) {
+    const side = left ? 'left' : 'right';
+    if (side !== scene.roadSide) scene.roadOffset = 0;
+    scene.roadSide = side;
+  }
   scene.entering = new Set(entered);
   scene.quietRows = boarded.length ? 0 : scene.quietRows + 1;
   scene.roadOffset += entered.length / LANES;
@@ -600,7 +631,7 @@ function showStuck() {
   if (game.slots.length < MAX_SLOTS) actions.push({ label: '加一個車格', primary: true, run: tools['add-slot'] });
   actions.push({ label: '乘客排序', primary: !actions.length, run: tools.sort });
   actions.push({ label: '重玩這關', run: restart }, { label: '先看看場面' });
-  openDialog({ mood: 'stuck', title: '車格塞滿了', body: '輪盤上沒有人能搭現在的車', actions });
+  openDialog({ mood: 'stuck', title: '車格塞滿了', body: game.hasFreeSlot() ? '剩下的車要 2 個空車格才能開' : '輪盤上沒有人能搭現在的車', actions });
 }
 
 const restart = () => startLevel(game.level.number, { restart: true });
@@ -768,6 +799,7 @@ addEventListener('hashchange', offerLinkedBackup);
 
 preventZoom();
 if (typeof store.stars !== 'object' || !store.stars) store.stars = {};
+if (typeof store.seen !== 'object' || !store.seen) store.seen = {};
 if (!(store.frontier >= 1)) store.frontier = store.number;
 const handedOver = progressFromSafari();
 if (handedOver) {

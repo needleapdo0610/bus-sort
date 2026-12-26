@@ -6,6 +6,7 @@ export const MAX_SLOTS = 10;
 export const LANES = 4;
 export const RING_ROWS = 30;
 export const ENTRY_ROW = 10;
+export const LEFT_ENTRY_ROW = 16;
 
 export class Game {
   constructor(level, saved) {
@@ -22,6 +23,8 @@ export class Game {
     this.filled = level.cars.map(() => 0);
     this.queue = level.queue.slice();
     this.head = 0;
+    this.leftEnd = level.leftCount ?? 0;
+    this.masked = Boolean(level.masks);
     this.ring = Array(RING_ROWS * LANES).fill(-1);
     this.exitRow = 0;
     this.slots = Array(BASE_SLOTS).fill(-1);
@@ -31,8 +34,8 @@ export class Game {
   }
 
   snapshot() {
-    const { status, colors, filled, queue, head, ring, exitRow, slots, parked, revealed } = this;
-    return structuredClone({ status, colors, filled, queue, head, ring, exitRow, slots, parked, revealed });
+    const { status, colors, filled, queue, head, leftEnd, masked, ring, exitRow, slots, parked, revealed } = this;
+    return structuredClone({ status, colors, filled, queue, head, leftEnd, masked, ring, exitRow, slots, parked, revealed });
   }
 
   clone() {
@@ -43,6 +46,8 @@ export class Game {
     copy.filled = this.filled.slice();
     copy.queue = this.queue;
     copy.head = this.head;
+    copy.leftEnd = this.leftEnd;
+    copy.masked = this.masked;
     copy.ring = this.ring.slice();
     copy.exitRow = this.exitRow;
     copy.slots = this.slots.slice();
@@ -68,8 +73,40 @@ export class Game {
     return key !== undefined && this.status[key] <= STATUS.LOT;
   }
 
+  iceLeft(id) {
+    const { ice } = this.level.cars[id];
+    if (!ice) return 0;
+    let departed = 0;
+    for (const status of this.status) if (status > STATUS.LOT) departed++;
+    return Math.max(0, ice - departed);
+  }
+
+  partnerOf(id) {
+    const { linkedTo } = this.level.cars[id];
+    return linkedTo !== undefined && this.status[linkedTo] === STATUS.LOT ? linkedTo : -1;
+  }
+
+  isHeld(id) {
+    return this.isLocked(id) || this.iceLeft(id) > 0 || this.isBlocked(id);
+  }
+
   canMove(id) {
-    return this.status[id] === STATUS.LOT && !this.isLocked(id) && !this.isBlocked(id);
+    if (this.status[id] !== STATUS.LOT || this.isHeld(id)) return false;
+    const partner = this.partnerOf(id);
+    return partner < 0 || !this.isHeld(partner);
+  }
+
+  slotsNeeded(id) {
+    return this.partnerOf(id) < 0 ? 1 : 2;
+  }
+
+  freeSlots() {
+    return this.slots.filter((id) => id < 0).length;
+  }
+
+  departures() {
+    const free = this.freeSlots();
+    return this.movableCars().filter((id) => this.slotsNeeded(id) <= free);
   }
 
   movableCars() {
@@ -84,18 +121,29 @@ export class Game {
 
   dispatch(id, { airlift = false } = {}) {
     if (this.status[id] !== STATUS.LOT) return { ok: false, reason: 'unavailable' };
+    const partner = airlift ? -1 : this.partnerOf(id);
     if (!airlift) {
       if (this.isLocked(id)) return { ok: false, reason: 'locked' };
+      if (this.iceLeft(id)) return { ok: false, reason: 'frozen' };
       if (this.isBlocked(id)) return { ok: false, reason: 'blocked' };
+      if (partner >= 0 && this.isHeld(partner)) return { ok: false, reason: 'linked' };
     }
+    const free = this.freeSlots();
+    if (!free) return { ok: false, reason: 'full' };
+    if (partner >= 0 && free < 2) return { ok: false, reason: 'pair' };
+    const slot = this.park(id);
+    const follower = partner >= 0 ? { id: partner, slot: this.park(partner) } : null;
+    const emerged = this.releaseFromGarage(id);
+    this.revealUnblocked();
+    return { ok: true, slot, follower, emerged };
+  }
+
+  park(id) {
     const slot = this.slots.indexOf(-1);
-    if (slot < 0) return { ok: false, reason: 'full' };
     this.slots[slot] = id;
     this.status[id] = STATUS.TRANSIT;
     this.revealed[id] = true;
-    const emerged = this.releaseFromGarage(id);
-    this.revealUnblocked();
-    return { ok: true, slot, emerged };
+    return slot;
   }
 
   releaseFromGarage(id) {
@@ -144,6 +192,14 @@ export class Game {
     return this.queue.length - this.head + this.ring.filter((color) => color >= 0).length;
   }
 
+  fromLeft() {
+    return this.head < this.leftEnd;
+  }
+
+  isMasked(index) {
+    return this.masked && this.level.masks.some(([from, to]) => index >= from && index < to);
+  }
+
   enter(cell) {
     if (this.ring[cell] >= 0 || this.head >= this.queue.length) return false;
     this.ring[cell] = this.queue[this.head++];
@@ -174,9 +230,12 @@ export class Game {
       if (passenger) boarded.push(passenger);
     }
     const entered = [];
-    const entryRow = (this.exitRow + ENTRY_ROW) % RING_ROWS;
-    for (let lane = 0; lane < LANES; lane++) if (this.enter(entryRow * LANES + lane)) entered.push(entryRow * LANES + lane);
-    return { boarded, entered };
+    const left = this.fromLeft();
+    const entryRow = (this.exitRow + (left ? LEFT_ENTRY_ROW : ENTRY_ROW)) % RING_ROWS;
+    for (let lane = 0; lane < LANES && this.fromLeft() === left; lane++) {
+      if (this.enter(entryRow * LANES + lane)) entered.push(entryRow * LANES + lane);
+    }
+    return { boarded, entered, left };
   }
 
   boardAll() {
@@ -194,7 +253,7 @@ export class Game {
 
   isStuck() {
     if (this.isWon() || this.status.includes(STATUS.TRANSIT) || this.canEnter() || this.canBoard()) return false;
-    return !this.hasFreeSlot() || this.movableCars().length === 0;
+    return this.departures().length === 0;
   }
 
   addSlot() {
@@ -206,6 +265,7 @@ export class Game {
   sortPassengers() {
     const waiting = [...this.parked, ...this.slots.filter((id) => this.status[id] === STATUS.TRANSIT)];
     if (waiting.length === 0) return false;
+    const stillLeft = Math.max(0, this.leftEnd - this.head);
     const rest = [...this.ring.filter((color) => color >= 0), ...this.queue.slice(this.head)];
     const front = [];
     for (const id of waiting) {
@@ -215,11 +275,13 @@ export class Game {
       }
     }
     this.queue = [...front, ...rest];
+    this.masked = false;
     this.head = 0;
     this.ring.fill(-1);
     for (let row = 0; row < RING_ROWS; row++) {
       for (let lane = 0; lane < LANES; lane++) this.enter(((this.exitRow + 1 + row) % RING_ROWS) * LANES + lane);
     }
+    this.leftEnd = stillLeft && Math.min(this.queue.length, this.head + stillLeft);
     return true;
   }
 }

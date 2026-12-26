@@ -1,48 +1,61 @@
+import { CAR_TYPES } from './geometry.js';
 import { STATUS } from './engine.js';
 
-function colorsNeededNext(game) {
-  const unserved = new Map();
-  for (const color of game.ring) if (color >= 0) unserved.set(color, (unserved.get(color) ?? 0) + 1);
-  for (const id of game.parked) unserved.delete(game.colors[id]);
-  return [...unserved].sort((a, b) => b[1] - a[1]).map(([color]) => color);
-}
+const CARELESS = 0.08;
 
-function chooseGreedy(game, movable, rng) {
-  if (rng.chance(0.1)) return rng.pick(movable);
-  const needed = colorsNeededNext(game);
+// Plays like an attentive person: fills cars the ring can fill now, otherwise digs towards one, and guards the last slots.
+function chooseWisely(game, options, rng) {
+  if (rng.chance(CARELESS)) return rng.pick(options);
+  const demand = new Map();
+  for (const color of game.ring) if (color >= 0) demand.set(color, (demand.get(color) ?? 0) + 1);
+  for (const id of game.parked) demand.set(game.colors[id], (demand.get(game.colors[id]) ?? 0) - game.seatsLeft(id));
+  const appeal = (id) => {
+    if (!game.revealed[id]) return 0;
+    return Math.max(0, Math.min(1, (demand.get(game.colors[id]) ?? 0) / CAR_TYPES[game.level.cars[id].type].capacity));
+  };
+  const opens = new Map();
+  game.level.cars.forEach((car, id) => {
+    if (game.status[id] !== STATUS.LOT || !game.isBlocked(id)) return;
+    const worth = appeal(id);
+    if (!worth) return;
+    const inTheWay = car.blockers.filter((b) => game.status[b] === STATUS.LOT);
+    for (const b of inTheWay) opens.set(b, Math.max(opens.get(b) ?? 0, worth / inTheWay.length));
+  });
   let best = [];
-  let bestRank = Infinity;
-  for (const id of movable) {
-    const rank = needed.indexOf(game.colors[id]);
-    const score = rank < 0 ? needed.length : rank;
-    if (score < bestRank) {
-      bestRank = score;
+  let bestScore = -Infinity;
+  for (const id of options) {
+    const partner = game.partnerOf(id);
+    const now = partner < 0 ? appeal(id) : (appeal(id) + appeal(partner)) / 2;
+    const score = (now === 1 ? 3 : now) + 0.8 * Math.max(opens.get(id) ?? 0, opens.get(partner) ?? 0);
+    if (score > bestScore) {
+      bestScore = score;
       best = [];
     }
-    if (score === bestRank) best.push(id);
+    if (score === bestScore) best.push(id);
   }
   return rng.pick(best);
 }
 
-export function playOut(start, rng, greedy) {
+export function playOut(start, rng, wise) {
   const game = start.clone();
   game.settleTransit();
   game.boardAll();
+  const order = [];
   while (!game.isWon()) {
-    if (!game.hasFreeSlot()) return false;
-    const movable = game.movableCars();
-    if (movable.length === 0) return false;
-    const id = greedy ? chooseGreedy(game, movable, rng) : rng.pick(movable);
+    const options = game.departures();
+    if (!options.length) return null;
+    const id = wise ? chooseWisely(game, options, rng) : rng.pick(options);
+    order.push(id);
     game.dispatch(id);
-    game.arrive(id);
+    game.settleTransit();
     game.boardAll();
   }
-  return true;
+  return order;
 }
 
-export function winRate(game, rng, runs, greedy) {
+export function winRate(game, rng, runs, wise) {
   let wins = 0;
-  for (let i = 0; i < runs; i++) if (playOut(game, rng, greedy)) wins++;
+  for (let i = 0; i < runs; i++) if (playOut(game, rng, wise)) wins++;
   return wins / runs;
 }
 

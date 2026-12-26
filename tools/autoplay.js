@@ -18,7 +18,7 @@ export async function autoplay(number) {
     if (mirror.carAt(game, x, y) !== id) throw new Error(`car ${id} is not the tap target at its own center`);
     $('stage').dispatchEvent(new PointerEvent('pointerdown', { clientX: x, clientY: y, bubbles: true }));
     game.dispatch(id);
-    game.arrive(id);
+    game.settleTransit();
     game.boardAll();
     tapped.push(id);
     const expected = String(game.waiting());

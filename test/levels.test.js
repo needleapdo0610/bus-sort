@@ -1,9 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Worker } from 'node:worker_threads';
 import { FEATURE_LEVELS, generateLevel, levelSpec, replaySolution } from '../src/generator.js';
 import { CAR_TYPES, carBox, exitCorridor, garageBox, overlaps } from '../src/geometry.js';
 
-const levels = Array.from({ length: 1000 }, (_, i) => generateLevel(i + 1));
+const COUNT = 1000;
+const WORKERS = 6;
+const generated = await Promise.all(Array.from({ length: WORKERS }, (_, offset) => new Promise((resolve, reject) => {
+  const worker = new Worker(new URL('./generate-worker.js', import.meta.url), { workerData: { offset, step: WORKERS, count: COUNT } });
+  worker.once('message', resolve);
+  worker.once('error', reject);
+})));
+const levels = generated.flat().sort((a, b) => a.number - b.number);
 
 test('levels 1-1000 are solved by their recorded solution', () => {
   for (const level of levels) assert.ok(replaySolution(level), `level ${level.number}`);
@@ -41,7 +49,7 @@ test('every color has exactly as many passengers as seats', () => {
 });
 
 test('generation is deterministic', () => {
-  for (const n of [1, 10, 18, 31, 77, 500, 1000]) assert.deepEqual(generateLevel(n), levels[n - 1]);
+  for (const n of [1, 6, 9, 13, 17, 21, 26, 31, 77, 500, 1000]) assert.deepEqual(generateLevel(n), levels[n - 1]);
 });
 
 test('car counts stay near the difficulty curve', () => {
@@ -53,6 +61,10 @@ test('car counts stay near the difficulty curve', () => {
 
 test('features appear on their introduction level and never before', () => {
   const present = {
+    twoRoads: (l) => l.leftCount > 0 && l.leftCount < l.queue.length,
+    ice: (l) => l.cars.some((c) => c.ice),
+    masks: (l) => l.masks?.length > 0,
+    link: (l) => l.cars.some((c) => c.linkedTo !== undefined),
     mystery: (l) => l.cars.some((c) => c.mystery),
     garage: (l) => l.garages.length > 0,
     lock: (l) => l.cars.some((c) => c.lockedBy !== undefined),
@@ -62,4 +74,11 @@ test('features appear on their introduction level and never before', () => {
     assert.ok(check(levels[first - 1]), `${feature} missing on ${first}`);
     assert.ok(!levels.slice(0, first - 1).some(check), `${feature} appears before ${first}`);
   }
+});
+
+test('an attentive bot loses more often on harder tiers', () => {
+  const rates = [[], [], [], []];
+  for (const level of levels.slice(20, 220)) rates[level.tier].push(level.winRate);
+  const [, normal, hard, extreme] = rates.map((r) => r.reduce((sum, rate) => sum + rate, 0) / r.length);
+  assert.ok(normal < 0.75 && hard < normal - 0.1 && extreme < hard, `${normal} ${hard} ${extreme}`);
 });

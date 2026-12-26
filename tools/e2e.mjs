@@ -105,13 +105,13 @@ const HELPERS = `(async () => {
     mirror.layout({ width: innerWidth, height: innerHeight, top, bottom: $('tools').getBoundingClientRect().top }, saved.level);
     const at = (id) => { const p = mirror.lotPose(saved.level.cars[id]); return [p.x, p.y]; };
     return { status: game.status, colors: game.colors, slots: game.slots, left: game.waiting(), ring: game.ring, spare: (({ x, y }) => [x, y])(mirror.slotCenter(game.slots.length, game.slots.length)),
-      stuck: game.isStuck(), movable: game.movableCars().map((id) => [id, ...at(id)]),
+      stuck: game.isStuck(), movable: game.departures().map((id) => [id, ...at(id)]),
       blocked: game.status.flatMap((s, id) => s === 1 && !game.canMove(id) ? [[id, ...at(id)]] : []) };
   };
 })()`;
 
 async function solves(number, size) {
-  const page = await openPage(`./?level=${number}`, size);
+  const page = await openPage(`./?level=${number}`, size, `localStorage.setItem('bus-sort-save-v1', JSON.stringify({ number: ${number}, speed: 3, sound: false }))`);
   if (shots) await sleep(4500);
   await page.shot(`level-${number}-${size?.join('x') ?? 'default'}`);
   const result = await page.evaluate(`import('./tools/autoplay.js').then((m) => m.autoplay(${number}))`);
@@ -330,6 +330,32 @@ async function backups() {
   for (const each of [old, page, pasted, opened, safari, icon]) check(!each.errors.length, each.errors.join('\n'));
 }
 
+async function heldVehicles() {
+  for (const [number, reason, hint] of [[17, 'frozen', '還凍著'], [31, 'linked', '連在一起']]) {
+    const page = await openPage(`./?level=${number}`);
+    const at = await page.evaluate(`(async () => {
+      const { generateLevel } = await import('./src/generator.js');
+      const { Game } = await import('./src/engine.js');
+      const { Renderer } = await import('./src/render.js');
+      const $ = (id) => document.getElementById(id);
+      const level = generateLevel(${number});
+      const id = level.cars.findIndex((car, i) => new Game(level).dispatch(i).reason === '${reason}');
+      if (id < 0) return null;
+      const mirror = new Renderer(document.createElement('canvas'));
+      const top = ($('tip').hidden ? $('hud') : $('tip')).getBoundingClientRect().bottom + 14;
+      mirror.layout({ width: innerWidth, height: innerHeight, top, bottom: $('tools').getBoundingClientRect().top }, level);
+      const { x, y } = mirror.lotPose(level.cars[id]);
+      return [x, y];
+    })()`);
+    check(at, `level ${number} has no ${reason} car at the start`);
+    await page.click(...at);
+    await sleep(300);
+    const shown = await page.evaluate(`document.getElementById('toast').textContent`);
+    check(shown.includes(hint), `level ${number} says: ${shown}`);
+    check(!page.errors.length, page.errors.join('\n'));
+  }
+}
+
 async function themes() {
   const page = await openPage('./', undefined, seed(24));
   const seen = () => page.evaluate(`(() => {
@@ -465,15 +491,19 @@ async function worksOffline() {
 }
 
 const scenarios = {
+  'frozen and linked cars explain themselves': heldVehicles,
   'backup and new icon': backups,
   ...(base.startsWith('https:') && { 'offline': worksOffline }),
   'restart clears helicopter': restartClearsHelicopter,
   'rotation': survivesRotation,
   'damaged save and full storage': survivesBadStorage,
-  'level 10 mystery': () => solves(10),
-  'level 18 garage': () => solves(18),
-  'level 31 lock': () => solves(31),
-  'level 14 on 375x667': () => solves(14, [375, 667]),
+  'level 6 two roads': () => solves(6),
+  'level 13 garage': () => solves(13),
+  'level 17 ice': () => solves(17),
+  'level 21 hidden passengers': () => solves(21),
+  'level 26 lock': () => solves(26),
+  'level 31 linked cars': () => solves(31),
+  'level 9 mystery on 375x667': () => solves(9, [375, 667]),
   'level 100 on 440x956': () => solves(100, [440, 956]),
   'boosters, stuck, resume, restart': stuckAndBoosters,
   'win advances and saves': nextLevel,

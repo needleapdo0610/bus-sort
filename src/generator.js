@@ -2,66 +2,69 @@ import {
   CAR_TYPES, GARAGE_SIZE, carBox, exitCorridor, garageBox, overlaps,
 } from './geometry.js';
 import { Game, LANES } from './engine.js';
-import { winRate } from './bots.js';
+import { playOut } from './bots.js';
 import { createRng, mixSeed } from './rng.js';
 
-export const FEATURE_LEVELS = { mystery: 10, garage: 18, lock: 31 };
+export const FEATURE_LEVELS = { twoRoads: 6, mystery: 9, garage: 13, ice: 17, masks: 21, lock: 26, link: 31 };
 export const TIERS = ['簡單', '普通', '困難', '超難'];
 
 const HALF_WIDTH = 49;
 const HALF_HEIGHT = 51;
 const GAP = 0.8;
-const CANDIDATES = 16;
-
-const TIER_TUNING = [
-  { runs: [3, 6], spread: 8 },
-  { runs: [2, 6], spread: 28 },
-  { runs: [2, 5], spread: 45 },
-  { runs: [2, 4], spread: 62 },
-];
+const LAYOUTS_TRIED = [4, 6, 12, 14];
+const PRESSURE_STEPS = 5;
+const MIN_RUN = 2;
+const MAX_RUN = 6;
+const JITTER = 5;
+const CLOSE_ENOUGH = 0.04;
+const PLAYOUTS = 24;
+const LINK_REACH = 17;
 
 const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
 
 function baseCarCount(level) {
-  if (level <= 5) return lerp(6, 12, (level - 1) / 4);
-  if (level <= 15) return lerp(12, 20, (level - 6) / 9);
-  if (level <= 30) return lerp(20, 30, (level - 16) / 14);
-  if (level <= 60) return lerp(28, 40, (level - 31) / 29);
-  return lerp(38, 50, (level - 61) / 140);
+  if (level <= 5) return lerp(6, 16, (level - 1) / 4);
+  if (level <= 15) return lerp(17, 26, (level - 6) / 9);
+  if (level <= 30) return lerp(26, 36, (level - 16) / 14);
+  if (level <= 60) return lerp(36, 44, (level - 31) / 29);
+  return lerp(44, 50, (level - 61) / 60);
 }
 
 function colorCount(level) {
   if (level === 1) return 3;
-  if (level <= 4) return 4;
-  if (level <= 9) return 5;
-  if (level <= 19) return 6;
-  if (level <= 35) return 7;
+  if (level <= 3) return 4;
+  if (level <= 6) return 5;
+  if (level <= 11) return 6;
+  if (level <= 19) return 7;
   return 8;
 }
 
 export function tierOf(level) {
-  if (level <= 4) return 0;
+  if (level <= 3) return 0;
   if (level % 10 === 0) return 3;
-  if (level % 5 === 0) return 2;
-  return level <= 12 || level % 10 === 1 ? 0 : 1;
+  if (level % 5 === 0 || (level > 20 && level % 5 === 3)) return 2;
+  return level < 40 && level % 10 === 1 ? 0 : 1;
 }
 
 export function levelSpec(level) {
   const tier = tierOf(level);
-  const progress = 1 - Math.exp(-(level - 1) / 60);
-  const cars = Math.round(baseCarCount(level) * [0.9, 1, 1.05, 1.1][tier]);
-  const has = (feature) => level >= FEATURE_LEVELS[feature];
-  const introduces = (feature) => level === FEATURE_LEVELS[feature];
+  const progress = 1 - Math.exp(-(level - 1) / 30);
+  const cars = Math.round(baseCarCount(level) * [0.85, 1, 1.05, 1.1][tier]);
+  const feature = (name, options) => (level >= FEATURE_LEVELS[name] ? { chance: level === FEATURE_LEVELS[name] ? 1 : 0.45, ...options } : null);
   return {
     level,
     tier,
     cars: Math.min(50, Math.max(6, cars)),
     colors: colorCount(level),
-    target: [lerp(1, 0.65, progress), lerp(0.85, 0.42, progress), lerp(0.6, 0.25, progress), lerp(0.45, 0.12, progress)][tier],
-    mystery: has('mystery') ? { chance: introduces('mystery') ? 1 : 0.5, share: 0.12 + 0.15 * progress } : null,
-    garage: has('garage') ? { chance: introduces('garage') ? 1 : 0.5, max: level < 40 ? 1 : 2 } : null,
-    lock: has('lock') ? { chance: introduces('lock') ? 1 : 0.5, max: level < 50 ? 1 : 3 } : null,
-    typeWeights: level <= 2 ? [0.8, 0.2, 0] : level <= 10 ? [0.6, 0.32, 0.08] : [0.52, 0.32, 0.16],
+    target: [lerp(1, 0.8, progress), lerp(0.85, 0.5, progress), lerp(0.6, 0.25, progress), lerp(0.4, 0.1, progress)][tier],
+    twoRoads: feature('twoRoads'),
+    mystery: feature('mystery', { share: 0.15 + 0.15 * progress }),
+    garage: feature('garage', { max: level < 40 ? 1 : 2 }),
+    ice: feature('ice', { max: level < 40 ? 2 : 4 }),
+    masks: feature('masks', { share: 0.25 + 0.3 * progress }),
+    lock: feature('lock', { max: level < 45 ? 1 : 3 }),
+    link: feature('link', { max: level < 50 ? 1 : 2 }),
+    typeWeights: level <= 3 ? [0.8, 0.2, 0] : tier >= 2 ? [0.3, 0.4, 0.3] : [0.5, 0.34, 0.16],
   };
 }
 
@@ -247,22 +250,56 @@ function findBlockers(cars) {
 }
 
 function assignColors(rng, cars, colors) {
-  const bag = cars.map((_, i) => i % colors);
-  rng.shuffle(bag);
+  const bag = rng.shuffle(cars.map((_, i) => i % colors));
   cars.forEach((car, i) => (car.color = bag[i]));
 }
 
 function addMysteryCars(rng, spec, cars) {
   if (!spec.mystery || !rng.chance(spec.mystery.chance)) return;
-  const eligible = cars.filter((car) => car.blockers.length && car.garage === undefined);
+  const eligible = cars.filter((car) => car.blockers.length && isPlain(car));
   const count = Math.max(1, Math.round(cars.length * spec.mystery.share));
   rng.shuffle(eligible).slice(0, count).forEach((car) => (car.mystery = true));
+}
+
+const isPlain = (car) => car.garage === undefined && !car.mystery && car.linkedTo === undefined && car.lockedBy === undefined && car.keyFor === undefined;
+
+// Linked cars leave together, so the second one moves up to right behind the first in the solution.
+function addLinks(rng, spec, cars) {
+  if (!spec.link || !rng.chance(spec.link.chance)) return cars;
+  let ordered = cars;
+  const pairs = rng.int(1, spec.link.max);
+  for (let pair = 0; pair < pairs; pair++) {
+    findBlockers(ordered);
+    const options = ordered.flatMap((first, i) => ordered.flatMap((second, j) => (
+      j > i && !first.linked && !second.linked && first.garage === undefined && second.garage === undefined &&
+      Math.hypot(first.x - second.x, first.y - second.y) < LINK_REACH && second.blockers.every((b) => b < i) ? [[i, j]] : []
+    )));
+    if (!options.length) break;
+    const [i, j] = rng.pick(options);
+    const second = ordered[j];
+    ordered = ordered.filter((car) => car !== second);
+    ordered.splice(i + 1, 0, second);
+    ordered[i].linked = second.linked = true;
+  }
+  ordered.forEach((car, id) => {
+    if (!car.linked || car.linkedTo !== undefined) return;
+    car.linkedTo = id + 1;
+    ordered[id + 1].linkedTo = id;
+  });
+  ordered.forEach((car) => delete car.linked);
+  return ordered;
+}
+
+function addIce(rng, spec, cars) {
+  if (!spec.ice || !rng.chance(spec.ice.chance)) return;
+  const eligible = cars.flatMap((car, id) => (isPlain(car) && id >= 3 ? [id] : []));
+  rng.shuffle(eligible).slice(0, rng.int(1, spec.ice.max)).forEach((id) => (cars[id].ice = rng.int(3, Math.min(id, 12))));
 }
 
 function addLocks(rng, spec, cars) {
   if (!spec.lock || !rng.chance(spec.lock.chance)) return;
   const pairs = rng.int(1, spec.lock.max);
-  const eligible = cars.flatMap((car, id) => (car.garage === undefined && !car.mystery ? [id] : []));
+  const eligible = cars.flatMap((car, id) => (isPlain(car) ? [id] : []));
   rng.shuffle(eligible);
   for (let pair = 0; pair < pairs && eligible.length >= 2; pair++) {
     const [key, locked] = [eligible.pop(), eligible.pop()].sort((a, b) => a - b);
@@ -272,81 +309,112 @@ function addLocks(rng, spec, cars) {
   }
 }
 
-function buildQueue(rng, cars, { runs: [minRun, maxRun], spread }) {
-  const groups = cars.flatMap((car, order) => {
+// Cars are listed in an order in which they can leave. The higher the pressure, the more passengers of deeply blocked
+// cars come first and crowd the ring while the cars in their way have to wait in the slots.
+function buildQueue(rng, cars, pressure) {
+  const groups = cars.flatMap((car, id) => {
     const split = [];
+    const wanted = rng.chance(pressure) ? cars.length - 1 - id : id;
     for (let left = CAR_TYPES[car.type].capacity; left > 0; ) {
-      const size = Math.min(left, rng.int(minRun, maxRun) * LANES);
-      split.push({ color: car.color, size, turn: order + (rng.next() - 0.5) * spread });
+      const size = Math.min(left, rng.int(MIN_RUN, MAX_RUN) * LANES);
+      split.push({ color: car.color, size, turn: wanted + (rng.next() - 0.5) * JITTER });
       left -= size;
     }
     return split;
   });
-  groups.sort((a, b) => a.turn - b.turn);
-  return groups.flatMap(({ color, size }) => Array(size).fill(color));
+  return groups.sort((a, b) => a.turn - b.turn);
+}
+
+function addMasks(rng, spec, groups) {
+  if (!spec.masks || !rng.chance(spec.masks.chance)) return undefined;
+  const masks = [];
+  let from = 0;
+  groups.forEach(({ size }, i) => {
+    if (i > 1 && (rng.chance(spec.masks.share) || i === groups.length - 1)) masks.push([from, from + size]);
+    from += size;
+  });
+  return masks;
+}
+
+function splitRoads(rng, spec, groups) {
+  if (!spec.twoRoads || !rng.chance(spec.twoRoads.chance)) return undefined;
+  const count = Math.round(groups.length * (0.4 + rng.next() * 0.2));
+  return groups.slice(0, count).reduce((sum, { size }) => sum + size, 0);
 }
 
 export function replaySolution(level) {
   const game = new Game(level);
   for (const id of level.solution) {
     if (!game.dispatch(id).ok) return false;
-    game.arrive(id);
+    game.settleTransit();
     game.boardAll();
   }
   return game.isWon();
 }
 
-function buildCandidate(spec, rng) {
+function buildLayout(spec, rng) {
   const garages = placeGarages(rng, spec);
   if (spec.garage?.chance === 1 && !garages.length) return null;
   const stacked = garages.reduce((sum, g) => sum + g.stack, 0);
   const poses = placeCars(rng, spec, garages, Math.max(3, spec.cars - stacked));
-  const cars = orientCars(rng, poses, garages);
-  if (!cars || cars.length < spec.cars * 0.8) return null;
+  const oriented = orientCars(rng, poses, garages);
+  if (!oriented || oriented.length < spec.cars * 0.8) return null;
 
-  for (const car of cars) if (car.garage === undefined) delete car.garage;
+  for (const car of oriented) if (car.garage === undefined) delete car.garage;
+  const cars = addLinks(rng, spec, oriented);
   findBlockers(cars);
-  assignColors(rng, cars, spec.colors);
   addMysteryCars(rng, spec, cars);
   addLocks(rng, spec, cars);
+  addIce(rng, spec, cars);
+  const present = { mystery: cars.some((c) => c.mystery), lock: cars.some((c) => c.keyFor !== undefined), link: cars.some((c) => c.linkedTo !== undefined), ice: cars.some((c) => c.ice) };
+  if (Object.entries(present).some(([name, found]) => !found && spec[name]?.chance === 1)) return null;
 
-  const tuning = TIER_TUNING[spec.tier];
-  const level = {
+  return {
     number: spec.level,
     tier: spec.tier,
     cars,
     garages: garages.map(({ x, y, angle }, index) => ({
       x, y, angle, cars: cars.flatMap((car, id) => (car.garage === index ? [id] : [])),
     })),
-    solution: cars.map((_, id) => id),
   };
-  for (let spread = tuning.spread; spread >= 1; spread *= 0.8) {
-    level.queue = buildQueue(rng, cars, { ...tuning, spread });
-    if (replaySolution(level)) return level;
-  }
-  return null;
 }
 
-export function measureDifficulty(level, rng) {
+function fillQueue(rng, spec, layout, pressure) {
+  const level = { ...layout, cars: layout.cars.map((car) => ({ ...car })) };
+  assignColors(rng, level.cars, spec.colors);
+  const groups = buildQueue(rng, level.cars, pressure);
+  level.queue = groups.flatMap(({ color, size }) => Array(size).fill(color));
+  level.leftCount = splitRoads(rng, spec, groups);
+  level.masks = addMasks(rng, spec, groups);
+  return level;
+}
+
+export function measureDifficulty(level, rng, runs = PLAYOUTS) {
   const game = new Game(level);
-  return { random: winRate(game, rng, 12, false), greedy: winRate(game, rng, 24, true) };
+  const wins = Array.from({ length: runs }, () => playOut(game, rng, true)).filter(Boolean);
+  return { winRate: wins.length / runs, solution: wins[0] };
 }
 
 export function generateLevel(number) {
   const spec = levelSpec(number);
   let best = null;
   let bestGap = Infinity;
-  let accepted = 0;
-  for (let attempt = 0; accepted < CANDIDATES && attempt < 200; attempt++) {
+  for (let attempt = 0, layouts = 0; layouts < LAYOUTS_TRIED[spec.tier] && attempt < 200 && bestGap > CLOSE_ENOUGH; attempt++) {
     const rng = createRng(mixSeed(number, attempt));
-    const level = buildCandidate(spec, rng);
-    if (!level) continue;
-    accepted++;
-    level.measured = measureDifficulty(level, rng);
-    const gap = Math.abs((level.measured.greedy + level.measured.random) / 2 - spec.target);
-    if (gap < bestGap) {
+    const layout = buildLayout(spec, rng);
+    if (!layout) continue;
+    layouts++;
+    let [low, high] = [0, 1];
+    for (let step = 0; step < PRESSURE_STEPS && bestGap > CLOSE_ENOUGH; step++) {
+      const pressure = (low + high) / 2;
+      const level = fillQueue(rng, spec, layout, pressure);
+      const { winRate, solution } = measureDifficulty(level, rng);
+      if (winRate > spec.target) low = pressure;
+      else high = pressure;
+      const gap = Math.abs(winRate - spec.target);
+      if (!solution || gap >= bestGap) continue;
       bestGap = gap;
-      best = level;
+      best = { ...level, winRate, solution };
     }
   }
   if (!best) throw new Error(`No solvable layout found for level ${number}`);
