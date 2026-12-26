@@ -216,6 +216,7 @@ body[data-screen] > :is(#hud, #count, #tip, #tools, #toast) { visibility: hidden
 .wide #level-grid button { height: 80px; }
 .roomy #overlay section { transform: scale(var(--card-zoom)); }
 .wide #overlay section { width: 370px; }
+.roomy #overlay[data-mood="win"] section { transform: scale(var(--win-zoom)); }
 @media (hover: hover) and (pointer: fine) {
   button { cursor: pointer; }
   button[aria-disabled="true"], button:disabled { cursor: default; }

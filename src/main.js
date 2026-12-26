@@ -204,6 +204,7 @@ function measureScreen() {
   enlarge('--home-zoom', 860, 520);
   enlarge('--levels-zoom', 780, 610);
   enlarge('--card-zoom', 480, 700);
+  enlarge('--win-zoom', 480, 820);
   root.style.setProperty('--column', `${width / zoom - split}px`);
   root.style.setProperty('--split', `${split * zoom}px`);
   return { width: width / zoom, height: height / zoom, zoom, split };
