@@ -16,6 +16,7 @@ const CORNER = 26;
 const STEP_TIME = 90;
 const WAITING_ROW = 2.6;
 const RING_HEADROOM = 18;
+const HELD_ALPHA = 0.74;
 const HIDDEN_COLOR = -1;
 
 export const SLOT_HEADING = -Math.PI / 2 - SLOT_TILT;
@@ -154,7 +155,12 @@ export class Renderer {
       if (i) length += Math.hypot(x - points[i - 1].x, y - points[i - 1].y);
       points.push({ x, y, length });
     }
-    return { points, length, width };
+    // The queue waits outside the ring, behind the point where its road leaves the ring's asphalt.
+    const { cx, cy, outerX, outerY, spacing } = this.ring;
+    const outside = (p) => ((p.x - cx) / (outerX + 4)) ** 2 + ((p.y - cy) / (outerY + 4)) ** 2 > 1;
+    const edge = points.find(outside) ?? points.at(-1);
+    const wait = Math.max(WAITING_ROW, edge.length / spacing + 0.9);
+    return { points, length, width, wait };
   }
 
   ringSpot(row, lane) {
@@ -321,7 +327,7 @@ export class Renderer {
       const row = (Math.floor(cell / LANES) - game.exitRow + RING_ROWS) % RING_ROWS;
       const spot = this.ringSpot(row - ringPhase, lane);
       if (entering.has(cell)) {
-        const from = this.roadSpot(roadSide, WAITING_ROW, lane);
+        const from = this.roadSpot(roadSide, this.roads[roadSide].wait, lane);
         spot.x = mix(from.x, spot.x, ringPhase);
         spot.y = mix(from.y, spot.y, ringPhase);
       }
@@ -332,7 +338,7 @@ export class Renderer {
       const firstRow = Math.floor(from / LANES);
       const offset = game.head === 0 || side === roadSide ? roadOffset : 0;
       for (let i = from; i < Math.min(to, (firstRow + ROAD_ROWS) * LANES); i++) {
-        const spot = this.roadSpot(side, Math.floor(i / LANES) - firstRow + WAITING_ROW + offset, i % LANES);
+        const spot = this.roadSpot(side, Math.floor(i / LANES) - firstRow + this.roads[side].wait + offset, i % LANES);
         if (!spot) continue;
         if (game.head === 0 && i === 1) sign = spot;
         crowd.push({ color: game.isMasked(i) ? HIDDEN_COLOR : game.queue[i], step: offset > 0 ? stepOf(i * 3) : 0, ...spot });
@@ -343,7 +349,7 @@ export class Renderer {
     crowd.sort((a, b) => a.y - b.y);
     for (const p of crowd) this.drawPerson(p.color, p.x, p.y, p.step);
     if (game.fromLeft()) {
-      const spot = this.roadSpot('right', WAITING_ROW - 0.7, (LANES - 1) / 2);
+      const spot = this.roadSpot('right', this.roads.right.wait - 0.7, (LANES - 1) / 2);
       this.ctx.save();
       this.ctx.translate(spot.x, spot.y);
       this.ctx.rotate(spot.heading + Math.PI / 2);
@@ -458,7 +464,11 @@ export class Renderer {
       const nudge = scene.nudges.get(id) ?? 0;
       pose.x += Math.cos(pose.heading) * nudge;
       pose.y += Math.sin(pose.heading) * nudge;
+      // Cars that can't drive out yet are drawn a little faded, so the ones you can tap stand out.
+      const held = !scene.picking && !game.canMove(id);
+      if (held) ctx.globalAlpha = HELD_ALPHA;
       this.drawCar(look(id), pose, { cached: true });
+      ctx.globalAlpha = 1;
       if (game.iceLeft(id)) this.drawIce(car, pose, game.iceLeft(id));
       if (game.isLocked(id)) this.drawBadge(car, pose, 'lock');
       else if (car.keyFor !== undefined && game.status[car.keyFor] <= STATUS.LOT) this.drawBadge(car, pose, 'key');
