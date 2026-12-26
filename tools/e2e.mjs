@@ -144,7 +144,7 @@ async function stuckAndBoosters() {
   check((await look()).status[liftId] >= 3, 'airlifted car did not arrive');
 
   const dialogOpen = () => page.evaluate(`!document.getElementById('overlay').hidden && document.getElementById('dialog-title').textContent`);
-  for (let i = 0; i < 60 && !(await dialogOpen()); i++) {
+  for (let i = 0; i < 60 && !(await look()).stuck; i++) {
     const s = await look();
     if (!s.slots.includes(-1)) { await sleep(500); continue; }
     const onRing = ([id]) => s.ring.filter((color) => color === s.colors[id]).length;
@@ -152,14 +152,16 @@ async function stuckAndBoosters() {
     await page.click(pick[1], pick[2]);
     await sleep(1800);
   }
-  check((await dialogOpen()) === '車格塞滿了', 'stuck dialog did not appear');
+  check((await look()).stuck, 'never got stuck');
+  await sleep(1500);
+  check((await dialogOpen()) === false, 'a dialog interrupted a stuck game');
   await page.shot('stuck');
 
   await page.go('./');
   await page.evaluate(HELPERS);
   await sleep(500);
-  check((await dialogOpen()) === '車格塞滿了', 'stuck state lost after reopening');
-  await page.clickOn('#dialog-actions button:nth-child(1)');
+  check((await look()).stuck && (await dialogOpen()) === false, 'stuck state lost or dialog shown after reopening');
+  await page.clickOn('#add-slot');
   await sleep(400);
   check((await look()).slots.length === 5, 'add slot failed');
   const beforeSort = (await look()).left;

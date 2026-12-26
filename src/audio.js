@@ -50,5 +50,4 @@ export const sounds = {
     tone({ from, length: 0.3, delay, volume: 0.14 });
     tone({ from: from * 2, length: 0.2, delay: delay + 0.05, volume: 0.05 });
   }),
-  stuck: () => [330, 262].forEach((from, i) => tone({ from, length: 0.28, delay: i * 0.18, type: 'triangle' })),
 };

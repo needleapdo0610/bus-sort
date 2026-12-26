@@ -148,7 +148,7 @@ function begin(nextGame) {
   scene = {
     game, time: 0, ringPhase: 0, entering: new Set(), roadSide: game.fromLeft() ? 'left' : 'right', roadOffset: fresh ? ROAD_ROWS : 0, runningIn: fresh, leadCell: NOT_ENTERED, quietRows: 0,
     settled: false, nudges: new Map(), bumps: [], movers: [], leaving: [], walkers: [], boarding: new Map(), puffs: [], confetti: [], shouts: [], combo: 0, lastFull: -Infinity,
-    picking: false, hintCar: -1, finished: false, stuckShown: false,
+    picking: false, hintCar: -1, finished: false,
   };
   setPicking(false);
   closeDialog();
@@ -284,7 +284,6 @@ function tapCar(id) {
   }
   setPicking(false);
   scene.hintCar = -1;
-  scene.stuckShown = false;
   scene.settled = false;
   if (scene.introduced) store.seen[scene.introduced] = true;
   sendOff(id, result.slot, airlift);
@@ -359,7 +358,6 @@ const tools = {
 
 function finishTool() {
   setPicking(false);
-  scene.stuckShown = false;
   scene.settled = false;
   scene.hintCar = -1;
   store.boosters += 1;
@@ -566,7 +564,6 @@ function update(dt) {
     save();
   }
   if (calm && !scene.finished && game.isWon()) finishLevel();
-  else if (calm && !scene.finished && !scene.stuckShown && game.isStuck()) showStuck();
 }
 
 function finishLevel() {
@@ -620,17 +617,6 @@ function showWin({ number, boosters, bestCombo }) {
   }));
   $('journey-text').textContent = reached === JOURNEY ? '這一段全部完成，進入下一段！' : `再過 ${JOURNEY - reached} 關，完成這一段`;
   celebrate($('fireworks'));
-}
-
-function showStuck() {
-  scene.stuckShown = true;
-  save();
-  sounds.stuck();
-  const actions = [];
-  if (game.slots.length < MAX_SLOTS) actions.push({ label: '加一個車格', primary: true, run: tools['add-slot'] });
-  actions.push({ label: '乘客排序', primary: !actions.length, run: tools.sort });
-  actions.push({ label: '重玩這關', run: restart }, { label: '先看看場面' });
-  openDialog({ mood: 'stuck', title: '車格塞滿了', body: game.hasFreeSlot() ? '剩下的車要 2 個空車格才能開' : '輪盤上沒有人能搭現在的車', actions });
 }
 
 const restart = () => startLevel(game.level.number, { restart: true });
