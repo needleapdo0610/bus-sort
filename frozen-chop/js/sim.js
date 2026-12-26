@@ -88,7 +88,7 @@ class Sim {
     if (!this.canUp(u)) return false; const c = this.cost(u); if (this.has(u.cur) < c) return false; this.spend(u.cur, c); this.s.up[u.id] = this.lv(u.id) + 1; this.recalc(); this.syncWorkers(); this.ev('up', u); return true;
   }
   buyPerk(u) { const c = this.pcost(u); if (this.s.bone < c || (u.max && this.plv(u.id) >= u.max)) return false; this.s.bone -= c; this.s.perk[u.id] = this.plv(u.id) + 1; this.recalc(); this.ev('up', u); return true; }
-  gainM(v) { this.s.earned = Math.min(1e300, this.s.earned + v); this.inM += v; } gainW(v) { this.inW += v; } gainC(v) { this.s.coin = Math.min(1e300, this.s.coin + v); this.inC += v; }
+  gainM(v) { this.s.earned = Math.min(1e300, this.s.earned + v); this.inM += v; } gainW(v) { this.inW += v; } gift(v) { this.s.coin = Math.min(1e300, this.s.coin + v); } /* 禮物不算進每秒收入，不然照收入算的獎勵會自己滾大 */ gainC(v) { this.s.coin = Math.min(1e300, this.s.coin + v); this.inC += v; }
   /* ---- 踏板 ---- */
   potCost() { return costAt(POT, this.s.pot); }
   padList() {
@@ -104,7 +104,7 @@ class Sim {
       else o.push({ ...b, id: 'sl' + i, step: 'l', name: d.name + '擴店 ' + (q.l + 1) + ' 級', desc: ((q.l + 1) % 5 ? '' : q.l < 15 ? '多一名店員，' : '') + '每份 ' + fmt(this.shopVal(i)) + ' → ' + fmt(this.shopVal(i, q.l + 1)) + ' 銀魚', cost: costAt({ base: d.ex, c: SHOPC }, q.l), icon: d.icon });
     });
   }
-  shopVal(i, l) { const q = this.s.shop[i]; return Math.max(1, (1.2 + this.s.stage * .14) * this.st.coinMul * SHOPS[i].m * shopMul(l === undefined ? q.l : l)); }
+  shopVal(i, l) { const q = this.s.shop[i]; return Math.max(1, (1.2 + this.s.stage * .125) * this.st.coinMul * SHOPS[i].m * shopMul(l === undefined ? q.l : l)); }
   clerks(i) { const q = this.s.shop[i]; return q.h ? 1 + Math.min(3, Math.floor(q.l / 5)) : 0; }
   get shopN() { let n = 0; for (const q of this.s.shop) n += q.o; return n; }
   bundles(i) { const q = this.s.shop[i]; return q.cash > 0 ? Math.min(84, Math.ceil(q.cash / this.shopVal(i) / 1.5)) : 0; }
@@ -417,7 +417,7 @@ class Sim {
     if (t.pseal) { const q = G('seal', 5.6 * this.b.size, -15.6); q.x = lerp(q.x, 5.4 * this.b.size, dt); q.rot = Math.atan2(B[0] - q.x, B[1] - q.z); q.t += dt * fz; if (on && q.t > 1.1) { q.t = 0; q.act = 1; this.shots.push({ k: 'snow', a: [q.x, 1.1, q.z], b: [B[0] + 1.2, 2 + R() * 1.4, B[1] + 1.6], t: 0, d: .4, h: 1, dmg: this.ad() * 3 * t.pseal }); this.ev('shoot'); } }
     if (t.pbear) { const q = G('bear', -6.2, -15.4), hx = -5.6 * this.b.size, hz = -15.2; q.t += dt * fz; if (q.st) { if (run(q, B[0] - 3.1 * this.b.size, B[1] + 1.5, 13)) { q.st = 0; q.act = 1; if (on) { this.hurt(this.ad() * 26 * t.pbear, q.x + 1, q.z, 3); this.ev('bearHit', q); } } } else if (run(q, hx, hz, 5)) { q.rot = angLerp(q.rot, Math.atan2(B[0] - q.x, B[1] - q.z), dt * 8); if (on && q.t > 6) { q.t = 0; q.st = 1; } } }
     if (t.powl) { const q = G('owl', 0, -19); q.t += dt; q.x = B[0] + Math.sin(q.t * .9) * 4.2; q.z = B[1] + 1 + Math.cos(q.t * .9) * 3; q.rot = q.t * .9 + 1.57; }
-    if (t.pfox) { const q = G('fox', 12, 24.6); q.t += dt; if (run(q, q.dir ? 13.5 : -8, 24.6, 1.6)) q.dir = !q.dir; if (q.t > 45) { q.t = 0; const v = Math.max(40, this.s.rate.c * t.pfox); this.gainC(v); q.act = 1; this.ev('foxGift', { x: q.x, z: q.z, v }); } }
+    if (t.pfox) { const q = G('fox', 12, 24.6); q.t += dt; if (run(q, q.dir ? 13.5 : -8, 24.6, 1.6)) q.dir = !q.dir; if (q.t > 45) { q.t = 0; const v = Math.max(40, this.s.rate.c * t.pfox); this.gift(v); q.act = 1; this.ev('foxGift', { x: q.x, z: q.z, v }); } }
   }
   /* ---- 補給 ---- */
   supList() { const s = this.s; if (!s.pads.street || !s.shop[0].h) return []; const r = this.region(this.p.x, this.p.z); return SUPPLY.filter(q => q.at === undefined || (q.at === 4 ? r === 4 || r === 2 : r !== 4 && r !== 2)); }

@@ -87,7 +87,7 @@ const CAMPS = [
   { name: '商隊大道', icon: 'shop', note: '客人購買量 +40%，隊員攻擊力 -10%', lure: 1.4, ad: .9 }, { name: '古戰場', icon: 'recruit', note: '隊員攻擊力 +60%，你的攻擊力 -25%', ad: 1.6, pd: .75 }, { name: '獨行雪嶺', icon: 'gun', note: '你的攻擊力 +120%，隊員攻擊力 -25%', pd: 2.2, ad: .75 }, { name: '骨頭荒原', icon: 'bone', note: '獸王多掉一倍獸骨，巨獸血量 +40%', bone: 2, hp: 1.4 }, { name: '工匠聚落', icon: 'hauler', note: '工人速度 +35%，銀魚收入 -15%', work: 1.35, coin: .85 },
 ];
 const SHOPC = [.4, 4.6]; // 擴店的價格曲線
-const shopMul = l => 1 + .2 * Math.pow(l, 1.2) + .6 * Math.floor(l / 5); // 每 5 級多一名店員，再多一截收入
+const shopMul = l => 1 + .18 * Math.pow(l, 1.2) + .5 * Math.floor(l / 5);
 /* 可無限重複的踏板：大火鍋 */
 const POT = { id: 'pot', name: '大火鍋', at: [0, 5.9], base: 900, c: [.6, 3.8], icon: 'pot', f: grow(.15, 1.2), fc: grow(.08, 1.2) };
 
@@ -133,7 +133,7 @@ const UPS = [
   { id: 'njack', tab: 5, cur: 'wood', name: '加雇伐木工', eff: '增加伐木工', desc: '自動砍樹送木頭', icon: 'jack', base: 70, g: 3.0, max: 5, f: l => 1 + l, show: v => v + ' 名', req: s => s.pads.jack },
   { id: 'grow', tab: 5, cur: 'wood', name: '雪地樹肥', eff: '加快樹木再生', desc: '砍倒的樹更快長回來', icon: 'tree', base: 35, g: 1.7, max: 10, f: l => 1 + .18 * l, show: pct },
   { id: 'spike', tab: 5, cur: 'wood', name: '木樁拒馬', eff: '降低巨獸攻擊頻率', desc: '巨獸更久才打一次', icon: 'spike', base: 60, g: 1.9, max: 10, f: l => 1 + .06 * l, show: v => '間隔 +' + Math.round((v - 1) * 100) + '%' },
-  { id: 'price', tab: 3, cur: 'coin', name: '招牌貨色', eff: '提高商品售價', desc: '所有店的銀魚收入都增加', icon: 'dish', base: 12, c: [.25, 5], f: grow(.08), show: mul },
+  { id: 'price', tab: 3, cur: 'coin', name: '招牌貨色', eff: '提高商品售價', desc: '所有店的銀魚收入都增加', icon: 'dish', base: 12, c: [.25, 5], f: grow(.072), show: mul },
   { id: 'gspd', tab: 3, cur: 'coin', name: '大烤架', eff: '提高烤肉速度', desc: '市集烤肉和出菜更快', req: s => s.pads.market, icon: 'fire', base: 15, g: 1.55, max: 15, f: l => 1 + .14 * l, show: pct },
   { id: 'nserve', tab: 3, cur: 'coin', name: '加雇市集人手', eff: '增加市集員工', desc: '一組是送肉工和跑堂各一名', icon: 'waiter', base: 60, g: 4, max: 3, f: l => 1 + l, show: v => v + ' 組', req: s => s.pads.waiter },
   { id: 'lure', tab: 3, cur: 'coin', name: '叫賣大聲公', eff: '提高客人購買量', desc: '商店街每位客人買更多份', icon: 'shout', base: 25, g: 1.6, max: 15, f: l => 1 + .1 * l, show: pct, req: s => s.pads.street },
