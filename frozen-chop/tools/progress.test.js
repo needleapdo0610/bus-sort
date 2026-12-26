@@ -1,6 +1,6 @@
 const test = require('node:test'), assert = require('node:assert'); const { Bot, Sim, PADS } = require('./bot.js');
 test('照著指引玩 45 分鐘，流程不會卡住', () => {
-  const built = {}; let last = 0, worst = 0, sim; sim = new Sim(null, (e, d) => { if (!sim) return; if (e === 'build') built[d.id] ??= sim.s.time / 60; if (e === 'kill') { worst = Math.max(worst, sim.s.time - last); last = sim.s.time; } }); const bot = new Bot(sim);
+  const built = {}; let last = 0, worst = 0, sim; sim = new Sim(null, (e, d) => { if (!sim) return; if (e === 'build' || e === 'hire') built[d.id] ??= sim.s.time / 60; if (e === 'kill') { worst = Math.max(worst, sim.s.time - last); last = sim.s.time; } }); const bot = new Bot(sim);
   for (let t = 0; t < 45 * 60; t += 1 / 20) sim.step(1 / 20, bot.input(1 / 20));
   for (const p of PADS) assert.ok(built[p.id] !== undefined, p.name + ' 沒蓋到'); assert.ok(built.hauler < 12, '全自動太慢 ' + built.hauler); assert.ok(worst < 240, '單隻太久 ' + worst); assert.ok(sim.s.stage >= 40);
   const s = JSON.parse(JSON.stringify(sim.save())), b = new Sim(s); assert.equal(b.s.stage, sim.s.stage); assert.deepEqual(b.s.up, sim.s.up); assert.ok(Math.abs(b.wealth / sim.wealth - 1) < 1e-9);
@@ -25,4 +25,14 @@ test('刀、斧、槍打滿都會進大招，時間到會結束，換武器會�
     const ev = []; const s = new Sim(null, (e) => ev.push(e)); s.s.pads.forest = s.s.pads.gun = 1; s.load(s.s); s.setWep(w); s.b.max = s.b.hp = 1e12; s.p.z = s.p.pz = -19 + 3 * s.b.size + r; let t = 0; for (; t < 20 && !s.p.rage; t += 1 / 60) { s.b.cd = 9; s.step(1 / 60, { x: 0, z: 0 }); } assert.ok(s.p.rage > 0 && t < 16, w + ' 沒進大招 ' + t);
     for (let k = 0; k < 330; k++) { s.b.cd = 9; s.step(1 / 60, { x: 0, z: 0 }); } assert.ok(ev.includes('rageEnd')); s.p.heat = 5; s.setWep(w === 'gun' ? 'axe' : 'gun'); assert.equal(s.p.heat, 0);
   }
+});
+
+test('商店街：站櫃台、收錢、請店員、擴店都會動，舊存檔也開得起來', () => {
+  const s = new Sim(null); s.s.pads.store = s.s.pads.hauler = s.s.pads.street = 1; s.s.shop[0].o = 1; s.s.shop[0].st = 12; s.load(s.s); const put = (x, z, n) => { for (let i = 0; i < n * 30; i++) { s.p.x = s.p.px = x; s.p.z = s.p.pz = z; s.step(1 / 30, { x: 0, z: 0 }); } };
+  put(.6, 18.1, 14); assert.ok(s.s.shop[0].cash > 0, '站櫃台沒賣出去'); assert.equal(s.s.coin, 0); put(2.2, 18, 3); assert.equal(s.s.coin > 0, true); s.s.coin = 1e4; put(.6, 16.05, 6); assert.equal(s.s.shop[0].h, 1); assert.ok(s.s.shop[0].l > 0, '沒擴店'); const c = s.s.shop[0].cash; put(-9, 24, 10); assert.ok(s.s.shop[0].cash > c, '店員沒在賣');
+  const lv = s.shopVal(0); s.s.shop[0].l++; assert.ok(s.shopVal(0) > lv); const o = JSON.parse(JSON.stringify(s.save())); delete o.shop; assert.equal(new Sim(o).s.shop.length, 6);
+});
+test('管家會自動買升級，也會付踏板，關掉就不買', () => {
+  const mk = (auto) => { const ev = []; const s = new Sim(null, (e, d) => ev.push([e, d])); for (const p of PADS) s.s.pads[p.id] = 1; s.s.shop[0].o = s.s.shop[0].h = 1; s.s.meat = 1e6; s.s.coin = 1e5; s.s.wood = 1e5; s.s.set.auto = auto; s.load(s.s); for (let i = 0; i < 60 * 30; i++) s.step(1 / 30, { x: 0, z: 0 }); return [s, ev.filter(q => q[0] === 'butler').length]; };
+  const [a, n] = mk(true), [b, m] = mk(false); assert.ok(n > 60, '管家只買了 ' + n); assert.ok(a.lv('dmg') > 10 && a.s.pot > 0 && a.s.shop[1].h); assert.equal(m, 0); assert.equal(Object.keys(b.s.up).length, 0);
 });

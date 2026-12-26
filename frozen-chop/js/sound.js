@@ -26,6 +26,10 @@ class Sound {
       case 'thud': if (this.ok('thud', .1)) { this.tone(110, 40, .25, d.big ? .7 : .28); this.noise(400, 90, .2, d.big ? .4 : .16, .7, 'lowpass'); } break;
       case 'give': case 'take': if (this.ok('give', .04)) { const f = 300 + (d % 12) * 26; this.tone(f, f * .8, .06, .16, 'triangle'); } break;
       case 'pay': if (this.ok('pay', .05)) { const f = 420 + d * 620; this.tone(f, f * 1.12, .06, .15, 'triangle'); } break;
+      case 'cash': if (this.ok('cash', .045)) { this.cn = (this.ac.currentTime - (this.ct || 0) < .3 ? (this.cn || 0) + 1 : 0); this.ct = this.ac.currentTime; const sc = [0, 2, 4, 7, 9], n = Math.min(this.cn, 24), f = 660 * Math.pow(2, (sc[n % 5] + 12 * Math.floor(n / 5)) / 24); this.tone(f, f * 1.01, .07, .12, 'triangle'); this.noise(5200, 3800, .025, .07, 2); } break;
+      case 'sale': if (this.ok('sale', .16)) { this.tone(1320, 1320, .04, .035); this.tone(1980, 1980, .08, .035, 'sine', .04); } break;
+      case 'bank': if (this.ok('bank', .07)) this.tone(980, 980, .04, .03, 'triangle'); break;
+      case 'hire': if (this.ok('hire', .2)) { [659, 784, 988, 1319].forEach((f, i) => this.tone(f, f, .16, .14, 'triangle', i * .06)); this.tone(1800, 2600, .12, .06, 'square', .3); } break;
       case 'coin': case 'sell': if (this.ok('coin', .08)) { this.tone(1180, 1180, .05, .09); this.tone(1760, 1760, .12, .09, 'sine', .05); } break;
       case 'up': if (this.ok('up', .05)) { [523, 784, 1047].forEach((f, i) => this.tone(f, f, .13, .13, 'triangle', i * .045)); } break;
       case 'build': if (this.ok('build', .2)) { this.tone(120, 60, .25, .5); [392, 523, 659, 784, 1047].forEach((f, i) => this.tone(f, f, .28, .15, 'triangle', .08 + i * .07)); } break;
