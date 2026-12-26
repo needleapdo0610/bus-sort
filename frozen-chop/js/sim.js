@@ -109,7 +109,8 @@ class Sim {
     switch (w.role) {
       case 'porter': { // 肉庫 → 最缺貨的店
         const Q = this.s.shop; if (w.st === 0) { if (this.go(w, M.storeIn[0] + .5 - (w.i % 3) * .5, M.storeIn[1] + 1 + (w.i >> 1) * .5, dt, 1.7)) { this.face(w, ...M.store, dt); w.t += wk; if (w.t > .06) { w.t = 0; w.n++; if (w.n >= cap) { w.st = 1; w.tg = -1; } } } }
-        else { if (w.tg < 0 || w.tg === undefined) { let b = 99; for (let i = 0; i < 6; i++) if (Q[i].o) { let e = Q[i].st; for (const v of this.workers) if (v.role === 'porter' && v !== w && v.st === 1 && v.tg === i) e += 10; if (e < b) { b = e; w.tg = i; } } }
+        else { if (w.tg < 0 || w.tg === undefined) { let b = 1e9; for (let i = 0; i < 6; i++) if (Q[i].o) { let e = Q[i].st; for (const v of this.workers) if (v.role === 'porter' && v !== w && v.st === 1 && v.tg === i) e += 10; if (e < b) { b = e; w.tg = i; } } }
+          if (!(w.tg >= 0)) break;
           const x = SHOPS[w.tg].x - 1.1, z = M.shopZ - 1.3; if (this.go(w, x, z, dt, 1.5)) { this.face(w, x, M.shopZ, dt); w.t += dt; if (w.t > .07) { w.t = 0; w.n--; Q[w.tg].st = Math.min(60, Q[w.tg].st + 1); this.fly('crate', [w.x, 1, w.z], [SHOPS[w.tg].x - .5, 1.1, M.shopZ], { d: .22 }); if (w.n <= 0) { w.n = 0; w.st = 0; } } } }
         break;
       }
