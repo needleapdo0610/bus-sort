@@ -47,7 +47,7 @@ const UPS = [
   { id: 'aspd', tab: 0, name: '手速', icon: 'speed', base: 45, g: 1.62, max: 15, f: l => Math.pow(1.05, l), show: pct },
   { id: 'bag', tab: 0, name: '背架', icon: 'bag', base: 25, g: 1.5, max: 25, f: l => 15 + 5 * l, show: v => v + ' 片' },
   { id: 'spd', tab: 0, name: '雪靴', icon: 'boot', base: 40, g: 1.7, max: 14, f: l => 1 + .045 * l, show: pct },
-  { id: 'mag', tab: 0, name: '吸肉圍巾', icon: 'magnet', base: 35, g: 1.8, max: 10, f: l => 1.55 + .3 * l, show: v => v.toFixed(1) + ' 步' },
+  { id: 'mag', tab: 0, name: '吸肉圍巾', icon: 'magnet', base: 35, g: 1.8, max: 10, f: l => 3.0 + .35 * l, show: v => v.toFixed(1) + ' 步' },
   { id: 'adm', tab: 1, name: '軍刀', icon: 'blade', base: 32, g: 1.235, f: l => Math.pow(1.16, l) * Math.pow(1.6, Math.floor(l / 10)), show: mul, note: '每 10 級換一種刀' },
   { id: 'acnt', tab: 1, name: '營帳', icon: 'tent', base: 80, g: 1.5, max: 26, f: l => 4 + l, show: v => v + ' 名' },
   { id: 'ahp', tab: 1, name: '鍋蓋盾', icon: 'shield', base: 90, g: 2.3, max: 8, f: l => 2 + l, show: v => '撐 ' + v + ' 下' },

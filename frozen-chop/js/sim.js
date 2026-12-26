@@ -240,9 +240,10 @@ class Sim {
     const p = this.p, mag = this.st.mag, cap = this.bagCap(); let free = cap - p.stack.length - (this.inAir || 0);
     for (const it of this.items) {
       it.t += dt; if (it.dead) continue;
-      if (it.fly) { it.ft += dt / .24; const k = Math.min(1, it.ft), h = 1.25 + Math.min(p.stack.length, 70) * .085; it.x = lerp(it.fx, p.x, k * k); it.z = lerp(it.fz, p.z, k * k); it.y = lerp(it.fy, h, k) + Math.sin(k * Math.PI) * 1.1; it.rot += dt * 12; if (k >= 1) { it.dead = true; this.inAir--; p.stack.push(it.val); this.gainM(it.val); p.bump = 1; this.ev('pick', p.stack.length); } continue; }
+      if (it.fly) { it.ft += dt / it.fd; const k = Math.min(1, it.ft), h = 1.25 + Math.min(p.stack.length, 70) * .085; it.x = lerp(it.fx, p.x, k * k); it.z = lerp(it.fz, p.z, k * k); it.y = lerp(it.fy, h, k) + Math.sin(k * Math.PI) * 1.1; it.rot += dt * 12; if (k >= 1) { it.dead = true; this.inAir--; p.stack.push(it.val); this.gainM(it.val); p.bump = 1; this.ev('pick', p.stack.length); } continue; }
       if (!it.rest) { it.vy -= 17 * dt; it.x += it.vx * dt; it.y += it.vy * dt; it.z += it.vz * dt; it.rot += it.sp * dt; if (it.y < .08) { it.y = .08; if (it.vy < -5) { it.vy *= -.28; it.vx *= .5; it.vz *= .5; it.sp *= .4; } else { it.rest = true; it.tilt = 0; } } it.x = clamp(it.x, -8.6, 8.6); if (it.z > -7.9) { it.z = -7.9; it.vz *= -.3; } }
-      if (it.t > .32 && p.stun <= 0 && it.y < 1.3) { const d = dist(p.x, p.z, it.x, it.z); if (d < mag) { if (free > 0) { free--; this.inAir = (this.inAir || 0) + 1; it.fly = true; it.ft = 0; it.fx = it.x; it.fy = it.y; it.fz = it.z; if (it.claim) it.claim.tg = null; } else if (d < mag * .8 && p.full <= 0) { p.full = 5; this.ev('full'); } } }
+      if (it.t > .32 && p.stun <= 0 && it.y < 1.3) { const d = dist(p.x, p.z, it.x, it.z); if (it.rest && free > 0 && d >= mag && d < mag * 1.7) { const m = Math.pow(1.7 - d / mag, 2) * 14 * dt; it.x += (p.x - it.x) / d * m; it.z += (p.z - it.z) / d * m; it.rot += m * 1.5; } // 外圈：貼著地滑過來
+        if (d < mag) { if (free > 0) { it.fd = .17 + d * .045; free--; this.inAir = (this.inAir || 0) + 1; it.fly = true; it.ft = 0; it.fx = it.x; it.fy = it.y; it.fz = it.z; if (it.claim) it.claim.tg = null; } else if (d < 1.4 && p.full <= 0) { p.full = 5; this.ev('full'); } } }
     }
     if (this.items.some(i => i.dead)) this.items = this.items.filter(i => !i.dead);
   }
