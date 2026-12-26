@@ -8,6 +8,10 @@ import { CAR_TYPES } from './geometry.js';
 
 const LOT_FILL = 0.94;
 const MAX_LOT_SCALE = 4;
+const MAX_WIDE_LOT_SCALE = 5.2;
+const MAX_PIXELS = 9e6;
+const WIDE_LOT_MARGIN = 26;
+const TIP_ROOM = 50;
 const SLOT_COLUMNS = 7;
 const SLOT_TILT = 0.3;
 export const ROAD_ROWS = 18;
@@ -95,41 +99,69 @@ export class Renderer {
     this.sprites = new Map();
   }
 
-  layout({ width, height, top, bottom }, level) {
-    const ratio = Math.min(3, window.devicePixelRatio || 1);
+  // Everything is laid out in phone-sized units; `zoom` is how many screen pixels one of them takes.
+  // `split` is only given on wide screens: the car park fills everything left of it, the ring and parking slots go right of it.
+  layout({ width, height, top, bottom, zoom = 1, split = 0 }, level) {
+    const ratio = Math.min(Math.min(3, window.devicePixelRatio || 1) * zoom, Math.sqrt(MAX_PIXELS / (width * height)));
     this.ratio = ratio;
+    this.split = split;
     this.width = width;
     this.height = height;
     this.canvas.width = Math.round(width * ratio);
     this.canvas.height = Math.round(height * ratio);
     this.sprites.clear();
 
+    if (split) this.placeWide(top, bottom);
+    else this.placeTall(top, bottom);
+    this.personScale = Math.min(1.25, (this.ring.outerX - this.ring.innerX) / 54);
+    this.queueTop = top;
+    this.roads = { right: this.buildRoad('right') };
+    if (level.leftCount) this.roads.left = this.buildRoad('left');
+
+    const b = lotBounds(level);
+    const w = b.maxX - b.minX;
+    const h = b.maxY - b.minY;
+    this.scale = Math.min(split ? MAX_WIDE_LOT_SCALE : MAX_LOT_SCALE, LOT_FILL * Math.min(this.lotArea.w / w, this.lotArea.h / h));
+    this.originX = this.lotArea.x + this.lotArea.w / 2 - ((b.minX + b.maxX) / 2) * this.scale;
+    this.originY = this.lotArea.y + this.lotArea.h / 2 - ((b.minY + b.maxY) / 2) * this.scale;
+    this.carScale = Math.min(this.scale, (this.slotArea.h + 2) / CAR_TYPES.l.length);
+    this.background = this.paintLayer((ctx) => paintField(ctx, {
+      width, height, ring: this.ring, roads: Object.values(this.roads), yardTop: this.yardTop, yardBottom: this.yardBottom, lotBottom: bottom, split, theme: this.theme,
+    }));
+  }
+
+  placeTall(top, bottom) {
+    const { width } = this;
     const usable = bottom - top;
     const ringHeight = Math.min(200, Math.max(128, usable * 0.27));
     const outerY = ringHeight / 2 - 5;
     // Heads of the passengers on the far side of the ring stand above its edge, so keep them clear of the buttons.
     const ringTop = top + RING_HEADROOM;
     this.ring = buildRing(width / 2, ringTop + ringHeight / 2, Math.min(width * 0.37, outerY * 1.72), outerY);
-    this.personScale = Math.min(1.25, (this.ring.outerX - this.ring.innerX) / 54);
-    this.queueTop = top;
-    this.roads = { right: this.buildRoad('right') };
-    if (level.leftCount) this.roads.left = this.buildRoad('left');
-
-    const yardTop = ringTop + ringHeight + 4;
+    this.yardTop = ringTop + ringHeight + 4;
     const slotHeight = Math.min(58, Math.max(44, usable * 0.085));
-    this.slotArea = { x: 30, y: yardTop + 10, w: width - 60, h: slotHeight };
+    this.slotArea = { x: 30, y: this.yardTop + 10, w: width - 60, h: slotHeight };
     this.lane = this.slotArea.y + slotHeight + 26;
-    const lotTop = this.lane + 8;
-    this.lotArea = { x: 20, y: lotTop + 12, w: width - 40, h: bottom - lotTop - 26 };
+    this.yardBottom = this.lane + 8;
+    this.lotArea = { x: 20, y: this.yardBottom + 12, w: width - 40, h: bottom - this.yardBottom - 26 };
+  }
 
-    const b = lotBounds(level);
-    const w = b.maxX - b.minX;
-    const h = b.maxY - b.minY;
-    this.scale = Math.min(MAX_LOT_SCALE, LOT_FILL * Math.min(this.lotArea.w / w, this.lotArea.h / h));
-    this.originX = this.lotArea.x + this.lotArea.w / 2 - ((b.minX + b.maxX) / 2) * this.scale;
-    this.originY = this.lotArea.y + this.lotArea.h / 2 - ((b.minY + b.maxY) / 2) * this.scale;
-    this.carScale = Math.min(this.scale, (slotHeight + 2) / CAR_TYPES.l.length);
-    this.background = this.paintLayer((ctx) => paintField(ctx, { width, height, ring: this.ring, roads: Object.values(this.roads), yardTop, lotTop, lotBottom: bottom, theme: this.theme }));
+  placeWide(top, bottom) {
+    const { split } = this;
+    const column = this.width - split;
+    const slotHeight = 68;
+    const yardHeight = slotHeight + 58;
+    const room = bottom - TIP_ROOM - top - RING_HEADROOM - 4 - yardHeight;
+    const outerX = Math.min(column * 0.37, (Math.min(250, Math.max(128, room)) / 2 - 5) * 1.72);
+    const outerY = outerX / 1.72;
+    const spare = Math.max(0, room - outerY * 2 - 10);
+    const cy = top + RING_HEADROOM + spare * 0.55 + outerY + 5;
+    this.ring = buildRing(split + column / 2, cy, outerX, outerY);
+    this.yardTop = cy + outerY + 9;
+    this.slotArea = { x: split + 30, y: this.yardTop + 10, w: column - 60, h: slotHeight };
+    this.lane = this.slotArea.y + slotHeight + 26;
+    this.yardBottom = this.yardTop + yardHeight;
+    this.lotArea = { x: WIDE_LOT_MARGIN, y: WIDE_LOT_MARGIN, w: split - WIDE_LOT_MARGIN * 2, h: this.height - WIDE_LOT_MARGIN * 2 };
   }
 
   lotPose(car) {
@@ -149,8 +181,13 @@ export class Renderer {
     const head = PERSON_SIZE.height * 0.62 * this.personScale;
     const level = Math.min(merge.y, this.queueTop + width * 0.35 + head + 8);
     const out = left ? -1 : 1;
-    const end = { x: left ? -90 : this.width + 90, y: level };
-    const bend = { x: merge.x + out * Math.max(24, (merge.y - level) * 1.2), y: level };
+    let end = { x: left ? -90 : this.width + 90, y: level };
+    let bend = { x: merge.x + out * Math.max(24, (merge.y - level) * 1.2), y: level };
+    if (left && this.split) {
+      // The car park is on that side of a wide screen, so this queue comes in from the top instead.
+      end = { x: this.split + 9 + width / 2, y: -90 };
+      bend = { x: end.x, y: merge.y - 20 };
+    }
     const points = [];
     let length = 0;
     for (let i = 0; i <= 80; i++) {
@@ -203,11 +240,11 @@ export class Renderer {
 
   slotCenter(index, count) {
     const columns = Math.max(SLOT_COLUMNS, count);
-    const pitch = Math.min(54, this.slotArea.w / columns);
+    const pitch = Math.min(this.split ? 60 : 54, this.slotArea.w / columns);
     return {
-      x: this.width / 2 + (index - (columns - 1) / 2) * pitch,
+      x: this.slotArea.x + this.slotArea.w / 2 + (index - (columns - 1) / 2) * pitch,
       y: this.slotArea.y + this.slotArea.h / 2,
-      w: Math.min(36, pitch * 0.72),
+      w: Math.min(this.split ? 42 : 36, pitch * 0.72),
       h: this.slotArea.h,
       pitch,
     };
@@ -232,25 +269,34 @@ export class Renderer {
 
   driveRoute(start, slotIndex, slotCount) {
     const target = this.slotPose(slotIndex, slotCount);
-    const lane = {
+    const edges = {
       left: this.lotArea.x - 12,
       right: this.lotArea.x + this.lotArea.w + 12,
-      top: this.lane,
+      top: this.split ? this.lotArea.y - 12 : this.lane,
       bottom: this.lotArea.y + this.lotArea.h + 12,
     };
     const dx = Math.cos(start.heading);
     const dy = Math.sin(start.heading);
     const reach = (edge, from, step) => (Math.abs(step) < 1e-3 ? Infinity : (edge - from) / step);
-    const tx = reach(dx > 0 ? lane.right : lane.left, start.x, dx);
-    const ty = reach(dy > 0 ? lane.bottom : lane.top, start.y, dy);
+    const tx = reach(dx > 0 ? edges.right : edges.left, start.x, dx);
+    const ty = reach(dy > 0 ? edges.bottom : edges.top, start.y, dy);
     const t = Math.max(0, Math.min(tx, ty));
     const exit = { x: start.x + dx * t, y: start.y + dy * t };
     const points = [start, exit];
-    if (ty < tx && dy > 0) {
-      const side = exit.x < this.width / 2 ? lane.left : lane.right;
-      points.push({ x: side, y: lane.bottom }, { x: side, y: lane.top });
+    if (this.split) {
+      // Follow the edge of the car park round to its gate on the right.
+      if (tx <= ty && dx < 0) {
+        const around = (y) => Math.abs(exit.y - y) + Math.abs(this.lane - y);
+        exit.y = Math.max(edges.top, Math.min(edges.bottom, exit.y));
+        const y = around(edges.top) < around(edges.bottom) ? edges.top : edges.bottom;
+        points.push({ x: exit.x, y }, { x: edges.right, y });
+      } else if (ty < tx) points.push({ x: edges.right, y: exit.y });
+      points.push({ x: edges.right, y: this.lane });
+    } else if (ty < tx && dy > 0) {
+      const side = exit.x < this.width / 2 ? edges.left : edges.right;
+      points.push({ x: side, y: edges.bottom }, { x: side, y: edges.top });
     } else if (tx <= ty) {
-      points.push({ x: exit.x, y: lane.top });
+      points.push({ x: exit.x, y: edges.top });
     }
     points.push(this.approach(target), target);
     return points.map(({ x, y }) => ({ x, y }));

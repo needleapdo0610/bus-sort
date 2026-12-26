@@ -194,6 +194,32 @@ body[data-screen] > :is(#hud, #count, #tip, #tools, #toast) { visibility: hidden
 @keyframes shine { 45%, to { transform: translateX(100%); } }
 @keyframes cheer { from { transform: scale(.2); opacity: 0; } }
 @keyframes pop { from { transform: scale(.88); opacity: 0; } }
-@media (orientation: landscape) and (max-height: 520px) { #rotate { display: grid; } }
+@media (orientation: landscape) and (max-height: 520px) and (pointer: coarse) { #rotate { display: grid; } }
+/* Tablets and computers: main.js sets .roomy when things are enlarged and .wide when the car park sits beside the road. */
+.roomy :is(#hud, #tools, #tip) { left: var(--split); right: auto; width: var(--column); transform: scale(var(--zoom)); transform-origin: 0 0; }
+.roomy #tools { transform-origin: 0 100%; }
+.roomy #tip { left: calc(var(--split) + 12px * var(--zoom)); width: calc(var(--column) - 24px); bottom: calc((max(18px, env(safe-area-inset-bottom)) + 92px) * var(--zoom)); transform-origin: 0 100%; }
+.roomy #toast { left: calc(var(--split) + var(--column) * var(--zoom) / 2); bottom: calc(112px * var(--zoom)); max-width: calc(var(--column) - 40px); transform: translate(-50%, 10px) scale(var(--zoom)); transform-origin: 50% 100%; }
+.roomy #toast.show { transform: translate(-50%, 0) scale(var(--zoom)); }
+.roomy #tip:not([hidden]) ~ #toast { bottom: calc(150px * var(--zoom)); }
+.wide #hud { grid-template-columns: 1fr auto auto; column-gap: 8px; }
+.wide #title { order: -1; justify-self: end; margin-right: 4px; }
+.roomy #home { --page-zoom: var(--home-zoom); }
+.roomy #levels { --page-zoom: var(--levels-zoom); }
+.roomy :is(#home, #levels) { right: auto; bottom: auto; width: calc(100% / var(--page-zoom)); height: calc(100% / var(--page-zoom)); transform: scale(var(--page-zoom)); transform-origin: 0 0; }
+.wide #home { grid-template-columns: auto 300px; column-gap: 56px; row-gap: 14px; justify-content: center; }
+.wide #home > :is(button, .pair) { grid-column: 2; }
+.wide #home-art { grid-area: 1 / 1 / span 3; align-self: end; width: 420px; height: 235px; }
+.wide #home h1 { grid-area: 4 / 1 / span 2; align-self: start; font-size: 68px; }
+.roomy #levels { justify-content: center; grid-template-columns: min(700px, 100%); }
+.wide #level-grid { grid-template-columns: repeat(5, 1fr); }
+.wide #level-grid button { height: 80px; }
+.roomy #overlay section { transform: scale(var(--card-zoom)); }
+.wide #overlay section { width: 370px; }
+@media (hover: hover) and (pointer: fine) {
+  button { cursor: pointer; }
+  button[aria-disabled="true"], button:disabled { cursor: default; }
+  :is(#hud, #tools, #home, #levels, #dialog-actions) button:not(:disabled, [aria-disabled="true"]):hover { filter: brightness(1.08); }
+}
 @media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important; } }
 

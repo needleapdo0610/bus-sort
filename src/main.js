@@ -183,7 +183,31 @@ function showTip(text) {
   if (game) layout();
 }
 
-const sideways = matchMedia('(orientation: landscape) and (max-height: 520px)');
+const sideways = matchMedia('(orientation: landscape) and (max-height: 520px) and (pointer: coarse)');
+const WIDE_ASPECT = 1.25;
+const WIDE_HEIGHT = 600;
+const between = (low, value, high) => Math.min(high, Math.max(low, value));
+
+// Phones keep one unit per pixel. Bigger windows enlarge everything together, and wide ones put the car park beside the road.
+function measureScreen() {
+  const width = innerWidth;
+  const height = document.body.clientHeight;
+  const wide = width / height >= WIDE_ASPECT;
+  const zoom = wide ? between(0.5, height / WIDE_HEIGHT, 4) : Math.max(1, Math.min(width / 480, height / 800));
+  const split = wide ? (width - between(400 * zoom, width - height, 560 * zoom)) / zoom : 0;
+  const root = document.documentElement;
+  root.classList.toggle('wide', wide);
+  root.classList.toggle('roomy', wide || zoom > 1);
+  root.style.setProperty('--zoom', zoom);
+  const enlarge = (name, designWidth, designHeight) =>
+    root.style.setProperty(name, wide ? between(0.5, Math.min(width / designWidth, height / designHeight), 3) : zoom);
+  enlarge('--home-zoom', 860, 520);
+  enlarge('--levels-zoom', 780, 610);
+  enlarge('--card-zoom', 480, 700);
+  root.style.setProperty('--column', `${width / zoom - split}px`);
+  root.style.setProperty('--split', `${split * zoom}px`);
+  return { width: width / zoom, height: height / zoom, zoom, split };
+}
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const SETTLE_TIME = 600;
 const SHOVE_TIME = 280;
@@ -202,14 +226,18 @@ function fillScreen() {
   document.documentElement.style.setProperty('--screen-height', `${screen.height}px`);
 }
 
+let view = null;
 function layout() {
   fillScreen();
+  view = measureScreen();
   if (!game || sideways.matches) return;
   const tip = $('tip');
-  const top = $('hud').getBoundingClientRect().bottom + 6;
-  const bottom = (tip.hidden ? $('tools') : tip).getBoundingClientRect().top - (tip.hidden ? 0 : 4);
-  renderer.layout({ width: innerWidth, height: document.body.clientHeight, top, bottom }, game.level);
-  $('count').style.transform = `translate(${renderer.ring.cx}px, ${renderer.ring.cy}px) translate(-50%, -50%)`;
+  const { zoom } = view;
+  const top = $('hud').getBoundingClientRect().bottom / zoom + 6;
+  const underTip = !tip.hidden && !view.split;
+  const bottom = (underTip ? tip : $('tools')).getBoundingClientRect().top / zoom - (underTip ? 4 : 0);
+  renderer.layout({ ...view, top, bottom }, game.level);
+  $('count').style.transform = `translate(${renderer.ring.cx * zoom}px, ${renderer.ring.cy * zoom}px) translate(-50%, -50%) scale(${zoom})`;
   wake();
 }
 
@@ -772,14 +800,7 @@ function wake() {
   requestAnimationFrame(frame);
 }
 
-// PREVIEW ONLY: lets strip.html drive frames by hand.
-window.__bus = { tapCar, update: (dt) => update(dt), draw: () => renderer.drawScene(scene), get game() { return game; }, get scene() { return scene; }, renderer };
-
 function frame(now) {
-  if (window.__frozen) {
-    running = false;
-    return;
-  }
   if (sideways.matches || screens.isOpen()) {
     running = false;
     return;
@@ -798,10 +819,18 @@ function frame(now) {
 $('stage').addEventListener('pointerdown', (event) => {
   unlockAudio();
   if (!scene || scene.finished) return;
-  const id = renderer.carAt(game, event.clientX, event.clientY);
+  if (event.button > 0) return;
+  const [x, y] = [event.clientX / view.zoom, event.clientY / view.zoom];
+  const id = renderer.carAt(game, x, y);
   if (id >= 0) tapCar(id);
-  else if (renderer.spareSlotAt(game, event.clientX, event.clientY)) tools['add-slot']();
+  else if (renderer.spareSlotAt(game, x, y)) tools['add-slot']();
   else if (scene.picking) setPicking(false);
+});
+$('stage').addEventListener('pointermove', (event) => {
+  if (event.pointerType !== 'mouse' || !scene || !view) return;
+  const [x, y] = [event.clientX / view.zoom, event.clientY / view.zoom];
+  const clickable = !scene.finished && (renderer.carAt(game, x, y) >= 0 || renderer.spareSlotAt(game, x, y));
+  $('stage').style.cursor = clickable ? 'pointer' : '';
 });
 for (const [id, run] of Object.entries(tools)) {
   $(id).addEventListener('click', () => {
@@ -835,7 +864,16 @@ $('restart').addEventListener('click', () => {
   if (scene.finished) return;
   openDialog({ title: '重玩這關？', body: '這關會從頭開始', actions: [{ label: '重玩', primary: true, run: restart }, { label: '繼續玩' }] });
 });
-addEventListener('resize', layout);
+addEventListener('resize', () => {
+  layout();
+  // Buses on the move finish their drive on the new layout.
+  for (const mover of scene?.movers ?? []) {
+    const share = mover.travelled / mover.total;
+    mover.from = renderer.lotPose(game.level.cars[mover.id]);
+    planRoute(mover);
+    mover.travelled = mover.total * share;
+  }
+});
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && scene && !scene.finished) save();
   if (!document.hidden) navigator.serviceWorker?.getRegistration().then((registration) => registration?.update()).catch(() => {});
