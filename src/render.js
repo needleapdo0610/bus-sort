@@ -104,6 +104,7 @@ export class Renderer {
   layout({ width, height, top, bottom, zoom = 1, split = 0 }, level) {
     const ratio = Math.min(Math.min(3, window.devicePixelRatio || 1) * zoom, Math.sqrt(MAX_PIXELS / (width * height)));
     this.ratio = ratio;
+    this.zoom = zoom;
     this.split = split;
     this.width = width;
     this.height = height;

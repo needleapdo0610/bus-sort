@@ -1,0 +1,7 @@
+<!doctype html><meta charset=utf-8><body style="margin:0"><p id=out style="position:fixed;z-index:9;left:0;top:0;margin:0;background:#fff;font:14px monospace">running</p><iframe id=f style="border:0;width:100vw;height:100vh"></iframe><script>
+const q=new URLSearchParams(location.search),n=q.get('level')||25,f=document.getElementById('f'),out=document.getElementById('out');
+f.src='./index.html?level='+n;
+f.onload=async()=>{const w=f.contentWindow;w.addEventListener('error',e=>out.textContent+=' ERR '+e.message);
+ await new Promise(r=>setTimeout(r,2500));
+ const s=w.document.createElement('script');s.type='module';s.textContent=`document.getElementById('speed').click();document.getElementById('speed').click();import('./tools/autoplay.js').then(m=>m.autoplay(${n})).then(r=>parent.document.getElementById('out').textContent+=' DONE '+JSON.stringify(r),e=>parent.document.getElementById('out').textContent+=' FAIL '+e.message)`;w.document.body.append(s)}
+</script>

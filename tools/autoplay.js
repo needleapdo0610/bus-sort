@@ -6,8 +6,13 @@ export async function autoplay(number) {
   const $ = (id) => document.getElementById(id);
   const mirror = new Renderer(document.createElement('canvas'));
   const relayout = () => {
-    const top = ($('tip').hidden ? $('hud') : $('tip')).getBoundingClientRect().bottom + 14;
-    mirror.layout({ width: innerWidth, height: innerHeight, top, bottom: $('tools').getBoundingClientRect().top }, level);
+    const setting = (name) => parseFloat(document.documentElement.style.getPropertyValue(name));
+    const zoom = setting('--zoom');
+    const split = setting('--split') / zoom;
+    const underTip = !$('tip').hidden && !split;
+    const top = $('hud').getBoundingClientRect().bottom / zoom + 6;
+    const bottom = $(underTip ? 'tip' : 'tools').getBoundingClientRect().top / zoom - (underTip ? 4 : 0);
+    mirror.layout({ width: innerWidth / zoom, height: document.body.clientHeight / zoom, top, bottom, zoom, split }, level);
   };
   relayout();
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -16,7 +21,7 @@ export async function autoplay(number) {
   for (const id of level.solution) {
     const { x, y } = mirror.lotPose(level.cars[id]);
     if (mirror.carAt(game, x, y) !== id) throw new Error(`car ${id} is not the tap target at its own center`);
-    $('stage').dispatchEvent(new PointerEvent('pointerdown', { clientX: x, clientY: y, bubbles: true }));
+    $('stage').dispatchEvent(new PointerEvent('pointerdown', { clientX: x * mirror.zoom, clientY: y * mirror.zoom, bubbles: true }));
     game.dispatch(id);
     game.settleTransit();
     game.boardAll();
