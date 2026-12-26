@@ -27,6 +27,7 @@ f.onload = async () => {
   await sleep(2500);
   const w = f.contentWindow; w.__frozen = true; await sleep(100);
   const b = w.__bus, g = b.game;
+  for (let i = 0; i < 40 && g.ring.filter((x) => x >= 0).length < g.ring.length * 0.8; i++) step(250);
   const onRing = (c) => g.ring.filter((x) => x === g.colors[c]).length;
   const id = g.movableCars().sort((a, b) => onRing(b) - onRing(a))[0];
   const r1 = row('出車：起步 → 轉彎 → 煞車 → 停進車格（毫秒）');
