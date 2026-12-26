@@ -32,7 +32,7 @@ f.onload = async () => {
   const id = g.movableCars().sort((a, b) => onRing(b) - onRing(a))[0];
   const r1 = row('出車：起步 → 轉彎 → 煞車 → 停進車格（毫秒）');
   b.tapCar(id); b.draw();
-  let t = 0; const at = [0, 40, 90, 160, 250, 360, 480, 620, 780, 950, 1150, 1400];
+  let t = 0; const at = [0, 30, 60, 100, 150, 210, 280, 350, 420, 480, 540, 620];
   let last = { x: 0, y: 0 };
   for (const when of at) {
     step(when - t); t = when;
@@ -41,9 +41,8 @@ f.onload = async () => {
     const p = m ? m.pose : b.renderer.slotPose(slot, g.slots.length);
     last = p; grab(r1, `${when}`, p.x, p.y);
   }
-  const r2 = row('乘客上車（車格，每格 100 毫秒）');
-  step(600); t += 600;
-  for (let i = 0; i < 12; i++) { step(100); grab(r2, `${t += 100}`, last.x, last.y + 8, 80, 110); }
+  const r2 = row('乘客上車（車格，每格 80 毫秒）');
+  for (let i = 0; i < 12; i++) { step(80); grab(r2, `${t += 80}`, last.x, last.y + 8, 80, 110); }
   const blocked = g.level.cars.map((_, i) => i).filter((i) => g.status[i] === 1 && !g.canMove(i) && !g.isLocked(i) && !g.iceLeft(i));
   if (blocked.length) {
     const bid = blocked[0], car = b.renderer.lotPose(g.level.cars[bid]);
