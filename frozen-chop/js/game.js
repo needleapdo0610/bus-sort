@@ -1,0 +1,26 @@
+/* 砍到天荒地凍 — 把規則、畫面、介面、聲音接在一起（瀏覽器與測試共用） */
+'use strict';
+class Game {
+  constructor(gl, state, mkCanvas, snd) {
+    this.snd = snd || { play() { }, unlock() { } }; this.gfx = new Gfx(gl); this.sim = new Sim(state, (e, d) => this.on(e, d)); this.view = new View(this.gfx, this.sim, mkCanvas); this.hud = new Hud(this.sim, this.view); this.hud.act = (e) => this.ui(e); this.input = { x: 0, z: 0 }; this.snd.on = this.sim.s.set.snd; this.lastZone = zoneOf(this.sim.s.stage); this.hud.shown = this.sim.wealth; this.hud.shownC = this.sim.s.coin; this.view.cam.x = 0; this.view.cam.z = -1; this.wipe = null;
+  }
+  ui(e) { if (e === 'snd') { this.snd.on = this.sim.s.set.snd; e = 'tap'; } if (e === 'wipe') { this.reset(freshState()); if (this.wipe) this.wipe(); return; } this.snd.play(e); if (this.dirty) this.dirty(); }
+  reset(s) { this.sim.load(s); this.view.env = null; this.view.parts = []; this.view.texts = []; this.lastZone = 0; this.view.pops = {}; this.view.boneT = -9; this.hud.panel = null; this.hud.k = 0; this.snd.on = this.sim.s.set.snd; }
+  on(e, d) {
+    if (!this.view) return; const S = this.sim, H = this.hud; if (!(e === 'up' && S.silent)) this.snd.play(e, d); this.view.on(e, d);
+    if (e === 'pick') H.meatPop = 1; if (e === 'give' && S.s.pads.store) H.meatPop = .6;
+    if (e === 'build') { if (d.id === 'pot') H.toasts = H.toasts.filter(q => q.icon !== 'pot'); const T = { store: '肉庫蓋好了，肉有地方放', furnace: '熔爐點火了', anvil: '可以打刀了', table: '企鵝們來報名了', miner: '礦工上工了', stall: '升級攤開張了', smith: '鐵匠上工，自己會打刀', courier: '送刀工上工，隊伍會自己補人', hauler: '搬肉工上工，肉會自己回家', gong: '敲鑼開飯，全員發狂', market: '烤肉市集開張，賺銀魚幣', runner: '送肉工上工了', waiter: '跑堂上工，市集全自動', tower: '弩手就位', cata: '投石機就位', butler: '管家上工，會自動升級' }; H.toast(d.id === 'pot' ? '大火鍋 ' + S.s.pot + ' 級，肉價再漲 15%' : T[d.id], d.icon); if (d.id === 'stall') H.toast('按右下角「升級」變強', 'up'); if (this.dirty) this.dirty(); }
+    if (e === 'kill') { const z = zoneOf(S.s.stage); if (d.boss) H.toast('打倒' + d.name + '！', 'cleaver'); if (z !== this.lastZone) { this.lastZone = z; H.title = { t: -.8, a: zoneName(S.s.stage), b: '巨獸更大隻，肉也更值錢' }; } if (S.s.stage === 20) H.toast('可以遷營了，帶走永久加成', 'camp'); if (this.dirty) this.dirty(); }
+    if (e === 'beastIn' && d.boss) H.title = { t: 0, a: d.name, b: '獸王來了，肉多一倍', col: '#ff8a76' };
+    if (e === 'hare') H.toast('金毛雪兔跑來了，快追！', 'coin'); if (e === 'hareGot') H.toast('抓到了！黃金肉片大放送', 'meat');
+    if (e === 'coins') H.toast('獸王賞金 +' + fmt(d), 'coin');
+    if (e === 'stall') H.open(); if (e === 'ouch' && d) H.toast('掉了 ' + d + ' 片肉，快撿', 'meat');
+    if (e === 'migrate') { this.view.env = null; this.view.pops = {}; this.lastZone = 0; H.shown = 0; H.shownC = 0; H.title = { t: 0, a: '第 ' + (S.s.camp + 1) + ' 座營地', b: '帶著 ' + fmt(d) + ' 根獸骨重新出發' }; this.bonesAt = 2.6; if (this.dirty) this.dirty(); }
+  }
+  step(dt) {
+    dt = Math.min(dt, .1); const V = this.view, H = this.hud, S = this.sim; if (H.modal && H.modal.k === 'off') { V.update(dt * .3); H.update(dt); return; }
+    const k = V.slow > 0 ? .4 : 1; V.slow = Math.max(0, V.slow - dt); let left = dt * k; const inp = H.panel || H.modal ? { x: 0, z: 0 } : this.input; if (inp.x || inp.z) S.s.seen.move = 1; while (left > 1e-5) { const h = Math.min(left, 1 / 40); S.step(h, inp); left -= h; }
+    if (this.bonesAt > 0) { this.bonesAt -= dt; if (this.bonesAt <= 0) H.open(4); }
+    this.goalT = (this.goalT || 0) - dt; if (this.goalT <= 0) { this.goalT = .15; V.goal = S.goal(); } V.update(dt * k); H.update(dt);
+  }
+}

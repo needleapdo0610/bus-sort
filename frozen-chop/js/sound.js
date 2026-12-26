@@ -1,0 +1,37 @@
+/* 砍到天荒地凍 — 音效全部即時合成，不用音檔 */
+'use strict';
+class Sound {
+  constructor() { this.on = true; this.last = {}; }
+  unlock() { if (this.ac) { if (this.ac.state !== 'running') this.ac.resume(); return; } const A = window.AudioContext || window.webkitAudioContext; if (!A) return; try { this.ac = new A(); this.out = this.ac.createGain(); this.out.gain.value = .5; const cp = this.ac.createDynamicsCompressor(); this.out.connect(cp); cp.connect(this.ac.destination); const n = this.ac.sampleRate, b = this.nb = this.ac.createBuffer(1, n, n), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; this.ac.resume(); } catch (e) { this.ac = null; } }
+  ok(k, gap) { if (!this.on || !this.ac || this.ac.state !== 'running') return false; const t = this.ac.currentTime; if (t - (this.last[k] || -1) < gap) return false; this.last[k] = t; return true; }
+  tone(f, f2, d, v, type = 'sine', at = 0) { const a = this.ac, t = a.currentTime + at, o = a.createOscillator(), g = a.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); if (f2 !== f) o.frequency.exponentialRampToValueAtTime(Math.max(20, f2), t + d); g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(v, t + .006); g.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(g); g.connect(this.out); o.start(t); o.stop(t + d + .02); }
+  noise(f, f2, d, v, q = 1, type = 'bandpass', at = 0) { const a = this.ac, t = a.currentTime + at, s = a.createBufferSource(), b = a.createBiquadFilter(), g = a.createGain(); s.buffer = this.nb; b.type = type; b.Q.value = q; b.frequency.setValueAtTime(f, t); b.frequency.exponentialRampToValueAtTime(Math.max(30, f2), t + d); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + d); s.connect(b); b.connect(g); g.connect(this.out); s.start(t, Math.random() * .5); s.stop(t + d + .02); }
+  play(e, d) {
+    switch (e) {
+      case 'hit': if (d.kind === 0) { if (this.ok('hit', .05)) { this.noise(2600, 700, .07, .5, .8); this.tone(210, 70, .11, .55, 'triangle'); if (d.cr) this.tone(1400, 2100, .12, .12, 'square'); } } else if (this.ok('hit2', .09)) this.noise(1900, 600, .05, .13, .8); break;
+      case 'pick': if (this.ok('pick', .035)) { const n = Math.min(d, 60), sc = [0, 2, 4, 7, 9], f = 380 * Math.pow(2, (sc[n % 5] + 12 * Math.floor(n / 5 % 3)) / 12 + Math.floor(n / 15) * .04); this.tone(f, f * 1.5, .07, .16); } break;
+      case 'give': case 'take': if (this.ok('give', .04)) { const f = 300 + (d % 12) * 26; this.tone(f, f * .8, .06, .16, 'triangle'); } break;
+      case 'pay': if (this.ok('pay', .05)) { const f = 420 + d * 620; this.tone(f, f * 1.12, .06, .15, 'triangle'); } break;
+      case 'coin': case 'sell': if (this.ok('coin', .08)) { this.tone(1180, 1180, .05, .09); this.tone(1760, 1760, .12, .09, 'sine', .05); } break;
+      case 'up': if (this.ok('up', .05)) { [523, 784, 1047].forEach((f, i) => this.tone(f, f, .13, .13, 'triangle', i * .045)); } break;
+      case 'build': if (this.ok('build', .2)) { this.tone(120, 60, .25, .5); [392, 523, 659, 784, 1047].forEach((f, i) => this.tone(f, f, .28, .15, 'triangle', .08 + i * .07)); } break;
+      case 'clink': if (this.ok('clink', .1)) { this.tone(1900, 1850, .16, .07, 'triangle'); this.tone(2870, 2800, .1, .04); this.noise(4000, 3000, .03, .12); } break;
+      case 'mine': if (this.ok('mine', .12)) { this.noise(3200, 1500, .05, .14, 2); this.tone(700, 420, .05, .06, 'square'); } break;
+      case 'forge': if (this.ok('forge', .1)) this.tone(1320, 1980, .12, .07); break;
+      case 'warn': if (this.ok('warn', .3)) { this.tone(170, 240, .22, .16, 'sawtooth'); } break;
+      case 'stomp': if (this.ok('stomp', .1)) { this.tone(95, 32, .32, .7 * Math.min(1, d + .3)); this.noise(300, 60, .25, .3, .7, 'lowpass'); } break;
+      case 'roar': if (this.ok('roar', .5)) { this.tone(150, 62, .7, .22, 'sawtooth'); this.noise(500, 160, .7, .22, 1.2); } break;
+      case 'kill': this.last.hit = this.ac ? this.ac.currentTime : 0; if (this.ok('kill', .3)) { this.tone(130, 28, .7, .8); this.noise(900, 80, .6, .45, .6, 'lowpass'); [523, 659, 784, 1047, 1319].forEach((f, i) => this.tone(f, f, .3, .14, 'triangle', .18 + i * .075)); } break;
+      case 'recruit': if (this.ok('rec', .15)) { this.tone(520, 780, .1, .1, 'square'); this.tone(780, 1040, .12, .08, 'square', .09); } break;
+      case 'ko': if (this.ok('ko', .12)) this.tone(420, 1500, .4, .09); break;
+      case 'ouch': if (this.ok('ouch', .2)) { this.tone(500, 130, .3, .25, 'square'); this.noise(900, 200, .2, .3); } break;
+      case 'gong': if (this.ok('gong', .5)) { for (const [f, v] of [[110, .4], [164, .25], [221, .2], [331, .12], [467, .07]]) this.tone(f, f * .985, 2.2, v); this.noise(1800, 500, .3, .12); } break;
+      case 'full': case 'no': if (this.ok('no', .25)) { this.tone(220, 180, .1, .15, 'square'); this.tone(180, 150, .12, .13, 'square', .1); } break;
+      case 'tap': case 'open': case 'close': if (this.ok('tap', .04)) this.tone(e === 'close' ? 620 : 520, e === 'close' ? 460 : 720, .06, .13, 'triangle'); break;
+      case 'hare': if (this.ok('hare', 1)) [1047, 1319, 1568].forEach((f, i) => this.tone(f, f, .1, .08, 'sine', i * .09)); break;
+      case 'hareGot': case 'coins': case 'claim': case 'migrate': if (this.ok('win', .3)) [784, 988, 1175, 1568].forEach((f, i) => this.tone(f, f, .2, .13, 'triangle', i * .06)); break;
+      case 'lob': if (this.ok('lob', .3)) this.noise(400, 1500, .25, .16, 1); break; case 'brick': if (this.ok('brick', .2)) { this.noise(3500, 900, .2, .3, 1); this.tone(140, 50, .2, .35); } break;
+      case 'shoot': if (this.ok('shoot', .12)) this.noise(2500, 5000, .06, .06, 3); break;
+    }
+  }
+}
