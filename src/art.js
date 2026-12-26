@@ -486,18 +486,18 @@ function paintBush(ctx, x, y, r) {
   });
 }
 
-function traceYard(ctx, width, top, bottom) {
+function traceYard(ctx, left, right, top, bottom) {
   ctx.beginPath();
-  ctx.moveTo(-6, bottom);
-  ctx.lineTo(-6, top + 46);
-  ctx.quadraticCurveTo(5, top + 44, 11, top + 31);
-  ctx.lineTo(22, top + 10);
-  ctx.quadraticCurveTo(27, top, 39, top);
-  ctx.lineTo(width - 39, top);
-  ctx.quadraticCurveTo(width - 27, top, width - 22, top + 10);
-  ctx.lineTo(width - 11, top + 31);
-  ctx.quadraticCurveTo(width - 5, top + 44, width + 6, top + 46);
-  ctx.lineTo(width + 6, bottom);
+  ctx.moveTo(left - 6, bottom);
+  ctx.lineTo(left - 6, top + 46);
+  ctx.quadraticCurveTo(left + 5, top + 44, left + 11, top + 31);
+  ctx.lineTo(left + 22, top + 10);
+  ctx.quadraticCurveTo(left + 27, top, left + 39, top);
+  ctx.lineTo(right - 39, top);
+  ctx.quadraticCurveTo(right - 27, top, right - 22, top + 10);
+  ctx.lineTo(right - 11, top + 31);
+  ctx.quadraticCurveTo(right - 5, top + 44, right + 6, top + 46);
+  ctx.lineTo(right + 6, bottom);
   ctx.closePath();
 }
 
@@ -516,14 +516,15 @@ const SCENERY = {
   },
 };
 
-export function paintField(ctx, { width, height, ring, roads, yardTop, lotTop, lotBottom = height, theme }) {
+export function paintField(ctx, { width, height, ring, roads, yardTop, yardBottom, lotBottom = height, split = 0, theme }) {
   const look = SCENERY[theme];
-  const grass = gradient(ctx, 0, 0, 0, lotTop, ...look.grass);
+  const field = split ? height : yardBottom;
+  const grass = gradient(ctx, 0, 0, 0, field, ...look.grass);
   ctx.fillStyle = grass;
-  ctx.fillRect(0, 0, width, lotTop);
-  for (let i = 0; i < 26; i++) {
-    const x = (i * 83 + 17) % width;
-    const y = (i * 137 + 29) % (yardTop + 20);
+  ctx.fillRect(split, 0, width - split, field);
+  for (let i = 0; i < (split ? 48 : 26); i++) {
+    const x = split + ((i * 83 + 17) % (width - split));
+    const y = (i * 137 + 29) % (split ? height : yardTop + 20);
     if (i % 3) fillCircle(ctx, x, y, 1.3, look.dot);
     else {
       ctx.strokeStyle = look.tuft;
@@ -552,7 +553,7 @@ export function paintField(ctx, { width, height, ring, roads, yardTop, lotTop, l
       ctx.lineJoin = 'round';
       ctx.stroke();
     }
-    traceYard(ctx, width, yardTop, lotTop);
+    traceYard(ctx, split, width, yardTop, yardBottom);
     if (grow) {
       ctx.lineWidth = grow * 2;
       ctx.stroke();
@@ -572,9 +573,11 @@ export function paintField(ctx, { width, height, ring, roads, yardTop, lotTop, l
   ctx.strokeStyle = look.edge;
   ctx.lineWidth = 3.5;
   ctx.stroke();
-  paintBush(ctx, 34, yardTop - 14, 12);
+  paintBush(ctx, split + 34, yardTop - 14, 12);
   paintBush(ctx, width - 34, yardTop - 14, 12);
 
+  if (split) return paintSideLot(ctx, { split, height, gateTop: yardTop + 46, gateBottom: yardBottom, look });
+  const lotTop = yardBottom;
   ctx.fillStyle = gradient(ctx, 0, lotTop, 0, height, ...look.lot);
   ctx.fillRect(0, lotTop, width, height - lotTop);
   paintPaving(ctx, width, lotTop, height, lotBottom, look);
@@ -586,8 +589,23 @@ export function paintField(ctx, { width, height, ring, roads, yardTop, lotTop, l
   ctx.fillRect(0, lotTop + 4, width, 2);
 }
 
+// On a wide screen the car park stands left of the road, with a gap in its kerb where the buses drive out.
+function paintSideLot(ctx, { split, height, gateTop, gateBottom, look }) {
+  ctx.fillStyle = gradient(ctx, 0, 0, 0, height, ...look.lot);
+  ctx.fillRect(0, 0, split, height);
+  paintPaving(ctx, split, -4, height, height - 6, look, true);
+  for (const [from, to] of [[-10, gateTop], [gateBottom, height + 10]]) {
+    ctx.fillStyle = look.kerbShade;
+    ctx.fillRect(split, from, 3, to - from);
+    ctx.fillStyle = look.kerb;
+    ctx.fillRect(split - 4, from, 4, to - from);
+    ctx.fillStyle = 'rgba(110,105,140,.25)';
+    ctx.fillRect(split - 6, from, 2, to - from);
+  }
+}
+
 // The car park under the buses: soft paving with a light pool in the middle and a painted border, so it belongs with the road above.
-function paintPaving(ctx, width, top, bottom, edge, look) {
+function paintPaving(ctx, width, top, bottom, edge, look, wide = false) {
   const tile = 26;
   ctx.save();
   ctx.beginPath();
@@ -611,7 +629,11 @@ function paintPaving(ctx, width, top, bottom, edge, look) {
   const reach = Math.max(width, bottom - top) * 0.62;
   const pool = ctx.createRadialGradient(cx, cy, reach * 0.1, cx, cy, reach);
   pool.addColorStop(0, look.poolLight);
-  pool.addColorStop(0.55, 'rgba(0,0,0,0)');
+  if (wide) {
+    // On a big area a fade through transparent black shows up as a grey ring.
+    pool.addColorStop(0.55, look.poolLight.replace(/[^,]+\)$/, '0)'));
+    pool.addColorStop(0.56, look.poolEdge.replace(/[^,]+\)$/, '0)'));
+  } else pool.addColorStop(0.55, 'rgba(0,0,0,0)');
   pool.addColorStop(1, look.poolEdge);
   ctx.fillStyle = pool;
   ctx.fillRect(0, top, width, bottom - top);

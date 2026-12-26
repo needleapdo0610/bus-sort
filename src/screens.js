@@ -27,7 +27,7 @@ export function goalList(used) {
 
 function paintHomeArt() {
   const canvas = $('home-art');
-  const ratio = Math.min(3, window.devicePixelRatio || 1);
+  const ratio = Math.min(3, window.devicePixelRatio || 1) * (innerWidth > 480 ? 2 : 1);
   canvas.width = 340 * ratio;
   canvas.height = 190 * ratio;
   const ctx = canvas.getContext('2d');
