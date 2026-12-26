@@ -50,7 +50,7 @@ const POT = { id: 'pot', name: '大火鍋', at: [0, 5.9], base: 900, g: 3.4, ico
 const WEAPONS = [
   { id: 'blade', name: '菜刀', icon: 'cleaver', cd: 1, dmg: 1, reach: 1.75, note: '貼身連砍，越砍越痛' },
   { id: 'axe', name: '巨斧', icon: 'axe', cd: 1.7, dmg: 2.05, reach: 1.95, note: '一下很重，砍樹一次劈一片', req: s => s.pads.forest },
-  { id: 'gun', name: '獵槍', icon: 'gun', cd: 1.5, dmg: .34, reach: 7.4, note: '站遠遠開火，樹也能打', req: s => s.pads.gun },
+  { id: 'gun', name: '獵槍', icon: 'gun', cd: 1.12, dmg: .3, reach: 7.8, note: '站遠遠開火，每 6 發轟一記大的', req: s => s.pads.gun },
 ];
 
 /* 圖騰柱：吃木材的無限踏板，全員傷害往上疊 */

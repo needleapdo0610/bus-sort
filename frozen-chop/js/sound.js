@@ -9,7 +9,12 @@ class Sound {
   play(e, d) {
     switch (e) {
       case 'hit': if (d.kind === 0) { if (this.ok('hit', .05)) { this.noise(2600, 700, .07, .5, .8); this.tone(210, 70, .11, .55, 'triangle'); if (d.cr) this.tone(1400, 2100, .12, .12, 'square'); } } else if (this.ok('hit2', .09)) this.noise(1900, 600, .05, .13, .8); break;
-      case 'bang': if (d.me ? this.ok('bang', .06) : this.ok('bang2', .11)) { const v = d.me ? 1 : .28; this.noise(3200, 260, .16, .6 * v, .6); this.noise(700, 90, .22, .5 * v, .7, 'lowpass'); this.tone(170, 45, .14, .55 * v, 'triangle'); if (d.me) this.tone(1500, 900, .04, .06, 'square', .17); } break;
+      case 'bang': if (!d.me) { if (this.ok('bang2', .11)) { this.noise(3200, 260, .14, .15, .6); this.tone(170, 45, .12, .14, 'triangle'); } break; }
+        if (this.ok('bang', .05)) { // 脆響、低音、殘響，再接一聲上膛
+          const v = d.sup ? 1.25 : 1; this.noise(5200, 1400, .035, .75 * v, .5, 'highpass'); this.noise(2400, 180, .15, .8 * v, .5); this.tone(d.sup ? 150 : 185, d.sup ? 30 : 42, d.sup ? .42 : .2, .95 * v, 'sine'); this.tone(95, 38, .1, .45, 'square'); this.noise(620, 70, d.sup ? .75 : .38, .42 * v, .6, 'lowpass', .02);
+          if (d.sup) { this.tone(70, 26, .5, .7, 'triangle', .03); this.noise(1500, 200, .3, .4, .8, 'bandpass', .05); }
+          if (d.gap > .3) { const at = d.gap * .5; this.noise(2600, 1500, .035, .3, 3, 'bandpass', at); this.tone(320, 210, .035, .16, 'square', at); this.noise(3400, 2100, .035, .34, 3, 'bandpass', at + .085); this.tone(430, 300, .035, .16, 'square', at + .085); this.tone(3100, 2900, .07, .035, 'sine', at + .16); }
+        } break;
       case 'heavy': if (this.ok('heavy', .1)) { this.tone(120, 36, .28, .75); this.noise(1200, 160, .2, .4, .7); } break;
       case 'wep': if (this.ok('wep', .05)) { this.noise(4200, 2600, .05, .16, 2); this.tone(620, 930, .07, .12, 'triangle', .04); } break;
       case 'pick': if (this.ok('pick', .035)) { const n = Math.min(d, 60), sc = [0, 2, 4, 7, 9], f = 380 * Math.pow(2, (sc[n % 5] + 12 * Math.floor(n / 5 % 3)) / 12 + Math.floor(n / 15) * .04); this.tone(f, f * 1.5, .07, .16); } break;

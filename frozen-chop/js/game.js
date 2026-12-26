@@ -22,7 +22,7 @@ class Game {
   }
   step(dt) {
     dt = Math.min(dt, .1); const V = this.view, H = this.hud, S = this.sim; if (H.modal && H.modal.k === 'off') { V.update(dt * .3); H.update(dt); return; }
-    const k = V.slow > 0 ? .4 : 1; V.slow = Math.max(0, V.slow - dt); let left = dt * k; const inp = H.panel || H.modal ? { x: 0, z: 0 } : this.input; if (inp.x || inp.z) S.s.seen.move = 1; while (left > 1e-5) { const h = Math.min(left, 1 / 40); S.step(h, inp); left -= h; }
+    const k = V.stop > 0 ? .06 : V.slow > 0 ? .4 : 1; V.stop = Math.max(0, V.stop - dt); V.slow = Math.max(0, V.slow - dt); let left = dt * k; const inp = H.panel || H.modal ? { x: 0, z: 0 } : this.input; if (inp.x || inp.z) S.s.seen.move = 1; while (left > 1e-5) { const h = Math.min(left, 1 / 40); S.step(h, inp); left -= h; }
     if (this.bonesAt > 0) { this.bonesAt -= dt; if (this.bonesAt <= 0) H.open(4); }
     this.goalT = (this.goalT || 0) - dt; if (this.goalT <= 0) { this.goalT = .15; V.goal = S.goal(); } V.update(dt * k); H.update(dt);
   }

@@ -18,7 +18,7 @@ class Sim {
     if (s.totem === undefined && s.stage > 8) { const o = s.stage; s = { ...s, adj: Math.pow(1.48 / 1.36, clampN(o - 8, 0, 8)) * Math.pow(1.66 / 1.52, clampN(o - 16, 0, 24)) * Math.pow(1.56 / 1.5, Math.max(0, o - 40)) }; } // 沒有林場的舊進度：補回血量調整的差距
     const f = freshState(); this.s = { ...f, ...s, stock: { ...f.stock, ...s.stock }, set: { ...f.set, ...s.set }, rate: { ...f.rate, ...s.rate } };
     this.time = 0; this.inAir = 0; this.bankPop = 0; this._c = null; this.pw = null; this.bowT = 0; this.items = []; this.logs = []; this.logAir = 0; this.inW = 0; this.flyers = []; this.hazards = []; this.fighters = []; this.workers = []; this.recruits = []; this.cust = []; this.shots = []; this.gone = [];
-    this.p = { x: 0, z: 1.2, vx: 0, vz: 0, rot: 0, swing: 0, swT: 0, stack: [], logs: [], hand: null, stun: 0, act: 0, payT: 0, walk: 0, full: 0, bump: 0, hurt: 0, combo: 0, comT: 0, hits: 0 };
+    this.p = { x: 0, z: 1.2, vx: 0, vz: 0, rot: 0, swing: 0, swT: 0, stack: [], logs: [], hand: null, stun: 0, act: 0, payT: 0, walk: 0, full: 0, bump: 0, hurt: 0, combo: 0, comT: 0, hits: 0, shell: 0 };
     this.frenzy = 0; this.gongCd = 0; this.hare = null; this.hareT = 70; this.recT = 0; this.custT = 0; this.cataT = 4; this.buyT = 0; this.furT = 0; this.griT = 0; this.sellT = 0; this.inM = 0; this.inC = 0; this.rateT = 0; this.built = {}; this.stallIn = false;
     this.trees = MAP.trees.map((q, i) => ({ x: q[0], z: q[1], i, big: i === MAP.trees.length - 1, st: 'up', t: 9, hp: 0, max: 0, shake: 0, dir: 0 })); for (const t of this.trees) t.hp = t.max = t.big ? 26 : 4;
     this.recalc(); this.spawnBeast(true); this.syncWorkers();
@@ -229,7 +229,9 @@ class Sim {
   weps() { return WEAPONS.filter(q => !q.req || q.req(this.s)); }
   wep() { const l = this.weps(); return l.find(q => q.id === this.s.wep) || l[0]; }
   setWep(id) { const q = this.weps().find(k => k.id === id); if (!q || q === this.wep()) return false; this.s.wep = id; this.p.combo = 0; this.p.swT = 0; this.ev('wep', q); return true; }
-  power(W) { const p = this.p, st = this.st; return W.dmg * (W.id === 'blade' ? 1 + Math.min(1, p.combo / 24) * st.combo : W.id === 'axe' ? st.cleave : st.multi); }
+  power(W) { const p = this.p, st = this.st; return W.dmg * (W.id === 'blade' ? 1 + Math.min(1, p.combo / 24) * st.combo : W.id === 'axe' ? st.cleave : 4 + (st.multi - 4) * .6); }
+  /* 獵槍每 6 發，最後一發是爆肉彈 */
+  shot(x, y, z) { const p = this.p; p.shell = (p.shell + 1) % 6; const sup = p.shell === 0; this.ev('bang', { x: p.x, z: p.z, tx: x, ty: y, tz: z, n: this.st.multi + (sup ? 5 : 0), me: 1, sup, gap: BAL.chop * 1.12 / this.st.aspd / (this.frenzy > 0 ? 1.8 : 1) }); return sup; }
   bagCap() { return Infinity; } logCap() { return Infinity; } /* 自己的背架沒有上限 */ handCap() { return 6 + this.lv('bag'); }
   stepPlayer(dt, inp) {
     const p = this.p, S = this.s.stock, P = this.s.pads, M = MAP; p.px = p.x; p.pz = p.z; p.stun = Math.max(0, p.stun - dt); p.safe = Math.max(0, (p.safe || 0) - dt); p.hurt = Math.max(0, p.hurt - dt * 2); p.bump = Math.max(0, p.bump - dt * 5); p.full = Math.max(0, p.full - dt);
@@ -239,13 +241,13 @@ class Sim {
     const b = this.b, s = b.size, W = this.wep(), gun = W.id === 'gun', cdW = BAL.chop * W.cd, ex = (p.x - M.beast[0]) / (2.5 * s + W.reach), ez = (p.z - M.beast[1]) / (3.0 * s + W.reach), near = b.st === 'on' && ex * ex + ez * ez < 1; p.near = near;
     p.swT += dt * this.st.aspd * (this.frenzy > 0 ? 1.8 : 1); p.swing = Math.max(0, p.swing - dt * (gun ? 5.5 : W.id === 'axe' ? 3 : 4.2) * this.st.aspd ** .5); p.comT -= dt; if (p.comT <= 0) p.combo = 0;
     const face = (x, z) => !gun || Math.cos(p.rot - Math.atan2(x - p.x, z - p.z)) > .94; // 槍口轉到位才開火
-    p.aim = null; if (near && p.stun <= 0) { p.aim = 'beast'; if (!moving || gun) p.rot = angLerp(p.rot, Math.atan2(M.beast[0] - p.x, M.beast[1] - p.z), Math.min(1, dt * (gun ? 22 : 12))); if (p.swT >= cdW && face(M.beast[0], M.beast[1])) { p.swT = 0; p.swing = 1; p.hits++; const pw = this.power(W); if (W.id === 'blade') { p.combo++; p.comT = 1.5; } const a = Math.atan2(p.x - M.beast[0], p.z - M.beast[1]), hx = M.beast[0] + Math.sin(a) * 2.4 * s, hz = M.beast[1] + Math.cos(a) * 2.9 * s; if (gun) this.ev('bang', { x: p.x, z: p.z, tx: hx, ty: 2.1 * s, tz: hz, n: this.st.multi, me: 1 }); else if (W.id === 'axe' && p.hits % 4 === 0) { b.cd = Math.max(b.cd, .3) + .7; this.ev('heavy', { x: hx, z: hz }); } this.hurt(this.st.pd * pw, p.x, p.z, 0, gun ? { hx, hz } : null); } }
+    p.aim = null; if (near && p.stun <= 0) { p.aim = 'beast'; if (!moving || gun) p.rot = angLerp(p.rot, Math.atan2(M.beast[0] - p.x, M.beast[1] - p.z), Math.min(1, dt * (gun ? 22 : 12))); if (p.swT >= cdW && face(M.beast[0], M.beast[1])) { p.swT = 0; p.swing = 1; p.hits++; let pw = this.power(W), sup = false; if (W.id === 'blade') { p.combo++; p.comT = 1.5; } const a = Math.atan2(p.x - M.beast[0], p.z - M.beast[1]), hx = M.beast[0] + Math.sin(a) * 2.4 * s, hz = M.beast[1] + Math.cos(a) * 2.9 * s; if (gun) { sup = this.shot(hx, 2.1 * s, hz); if (sup) { pw *= 3; b.cd = Math.max(b.cd, .3) + .5; } } else if (W.id === 'axe' && p.hits % 4 === 0) { b.cd = Math.max(b.cd, .3) + .7; this.ev('heavy', { x: hx, z: hz }); } this.hurt(this.st.pd * pw, p.x, p.z, 0, gun ? { hx, hz, sup } : null); } }
     /* 砍樹 */
     if (P.forest && !near && p.x < M.westX && p.stun <= 0) {
       const L = []; for (const t of this.trees) if (t.st === 'up' && t.hp > 0) { const d = dist(p.x, p.z, t.x, t.z) - (t.big ? .7 : 0); if (d < (gun ? 4.8 : 2.7)) L.push([d, t]); } L.sort((q, r) => q[0] - r[0]);
       if (L.length && L[0][0] < (gun ? 4.8 : 1.45)) {
         const t0 = L[0][1]; p.near = true; p.aim = 'tree'; if (!moving || gun) p.rot = angLerp(p.rot, Math.atan2(t0.x - p.x, t0.z - p.z), Math.min(1, dt * (gun ? 22 : 12)));
-        if (p.swT >= cdW && face(t0.x, t0.z)) { p.swT = 0; p.swing = 1; const big = W.id === 'axe', k = big ? 1 + Math.floor(this.lv('cleave') / 2) : 1, v = this.logVal(); if (gun) this.ev('bang', { x: p.x, z: p.z, tx: t0.x, ty: 1.3, tz: t0.z, n: this.st.multi, me: 1 }); for (const [, t] of L.slice(0, k)) for (let h = 0; h < (big ? 2 : gun ? 1 + Math.floor(this.st.multi / 3) : 1) && t.hp > 0; h++) { const n = this.chopTree(t, p); for (let i = 0; i < n; i++) this.dropLog(t, p, v); } }
+        if (p.swT >= cdW && face(t0.x, t0.z)) { p.swT = 0; p.swing = 1; const big = W.id === 'axe', k = big ? 1 + Math.floor(this.lv('cleave') / 2) : 1, v = this.logVal(); const sup = gun && this.shot(t0.x, 1.3, t0.z); for (const [, t] of L.slice(0, sup ? 3 : k)) for (let h = 0; h < (sup ? 6 : big ? 2 : gun ? 1 + Math.floor(this.st.multi / 3) : 1) && t.hp > 0; h++) { const n = this.chopTree(t, p); for (let i = 0; i < n; i++) this.dropLog(t, p, v); } }
       }
     }
     /* 站點動作：一次搬一件，間隔很短 */
