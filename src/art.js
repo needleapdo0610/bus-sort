@@ -136,7 +136,7 @@ function paintSides(ctx, { L, W, depth, heading, type, paint }) {
   if (sin < -0.2) face(-L / 2, -half, 0, 1, () => paintEnd(ctx, W, depth, false, paint));
 }
 
-export function paintCar(ctx, { type, color, mystery, held, heading, scale, arrow }) {
+export function paintCar(ctx, { type, color, mystery, held, heading, scale, arrow, theme = 'light' }) {
   const paint = mystery ? MYSTERY : PALETTE[color];
   const L = CAR_TYPES[type].length * scale;
   const W = CAR_TYPES[type].width * scale;
@@ -154,7 +154,16 @@ export function paintCar(ctx, { type, color, mystery, held, heading, scale, arro
     ctx.fill();
   };
 
-  for (const reach of [0.09, 0.15, 0.21]) at(-W * reach, depth * 0.5 + W * reach * 0.35, () => body('rgba(72,82,150,.15)'));
+  // A soft contact shadow grounds the car; cars in the lot are cached as sprites, so the blur is drawn once.
+  // Shadow sizes are in device pixels, so scale them by the canvas's own zoom.
+  const zoom = Math.hypot(ctx.getTransform().a, ctx.getTransform().b);
+  ctx.save();
+  ctx.shadowColor = SCENERY[theme === 'dark' ? 'dark' : 'light'].carShadow;
+  ctx.shadowBlur = Math.max(4, W * 0.45) * zoom;
+  ctx.shadowOffsetY = depth * 0.35 * zoom;
+  at(-W * 0.08, depth * 0.5, () => body(paint.dark));
+  ctx.restore();
+  for (const reach of [0.1, 0.17]) at(-W * reach, depth * 0.5 + W * reach * 0.35, () => body('rgba(72,82,150,.1)'));
   for (let step = depth * 0.5; step > -depth * 0.5; step -= 0.6) {
     at(0, step, () => body(step > depth * 0.36 ? paint.dark : paint.side, step < -depth * 0.15));
   }
@@ -496,10 +505,14 @@ const SCENERY = {
   light: {
     grass: ['#b9dc3f', '#a9d233'], dot: '#f6ffe0', tuft: '#7fb021', rim: 'rgba(95,130,20,.5)', road: '#8b8a9e', edge: '#fdfcff', slot: '#6d7187',
     lot: ['#efedf6', '#d9d5e2'], kerb: '#fff6ea', kerbShade: '#77768c',
+    paving: 'rgba(120,112,160,.09)', poolLight: 'rgba(255,255,255,.55)', poolEdge: 'rgba(90,82,130,.07)', lotLine: 'rgba(255,255,255,.9)',
+    carShadow: 'rgba(52,44,110,.32)',
   },
   dark: {
     grass: ['#2c5a35', '#234a2f'], dot: '#8fc79a', tuft: '#4c8a4f', rim: 'rgba(8,24,14,.55)', road: '#3b3f57', edge: '#aab3d2', slot: '#2a2e45',
     lot: ['#2d3150', '#20233a'], kerb: '#8b93b5', kerbShade: '#1a1d30',
+    paving: 'rgba(170,180,230,.07)', poolLight: 'rgba(120,135,210,.16)', poolEdge: 'rgba(0,0,10,.25)', lotLine: 'rgba(170,180,225,.35)',
+    carShadow: 'rgba(0,0,8,.5)',
   },
 };
 
@@ -564,12 +577,52 @@ export function paintField(ctx, { width, height, ring, roads, yardTop, lotTop, t
 
   ctx.fillStyle = gradient(ctx, 0, lotTop, 0, height, ...look.lot);
   ctx.fillRect(0, lotTop, width, height - lotTop);
+  paintPaving(ctx, width, lotTop, height, look);
   ctx.fillStyle = look.kerbShade;
   ctx.fillRect(0, lotTop - 3, width, 3);
   ctx.fillStyle = look.kerb;
   ctx.fillRect(0, lotTop, width, 4);
   ctx.fillStyle = 'rgba(110,105,140,.25)';
   ctx.fillRect(0, lotTop + 4, width, 2);
+}
+
+// The car park under the buses: soft paving with a light pool in the middle and a painted border, so it belongs with the road above.
+function paintPaving(ctx, width, top, bottom, look) {
+  const tile = 26;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, top, width, bottom - top);
+  ctx.clip();
+  ctx.strokeStyle = look.paving;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let y = top + tile; y < bottom; y += tile) {
+    ctx.moveTo(0, y + 0.5);
+    ctx.lineTo(width, y + 0.5);
+    const row = Math.round((y - top) / tile);
+    for (let x = (row % 2) * (tile / 2); x < width; x += tile) {
+      ctx.moveTo(x + 0.5, y);
+      ctx.lineTo(x + 0.5, y + tile);
+    }
+  }
+  ctx.stroke();
+  const cx = width / 2;
+  const cy = (top + bottom) / 2;
+  const reach = Math.max(width, bottom - top) * 0.62;
+  const pool = ctx.createRadialGradient(cx, cy, reach * 0.1, cx, cy, reach);
+  pool.addColorStop(0, look.poolLight);
+  pool.addColorStop(0.55, 'rgba(0,0,0,0)');
+  pool.addColorStop(1, look.poolEdge);
+  ctx.fillStyle = pool;
+  ctx.fillRect(0, top, width, bottom - top);
+  ctx.setLineDash([12, 9]);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = look.lotLine;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.roundRect(10, top + 14, width - 20, bottom - top + 40, 18);
+  ctx.stroke();
+  ctx.restore();
 }
 
 export function paintSlot(ctx, w, h, { spare, reserved, theme }) {

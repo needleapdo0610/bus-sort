@@ -148,7 +148,7 @@ function begin(nextGame) {
   scene = {
     game, time: 0, ringPhase: 0, entering: new Set(), roadSide: game.fromLeft() ? 'left' : 'right', roadOffset: fresh ? ROAD_ROWS : 0, runningIn: fresh, leadCell: NOT_ENTERED, quietRows: 0,
     settled: false, nudges: new Map(), bumps: [], movers: [], leaving: [], walkers: [], boarding: new Map(), puffs: [], confetti: [], shouts: [], combo: 0, lastFull: -Infinity,
-    picking: false, hintCar: -1, finished: false,
+    picking: false, hintCar: -1, finished: false, settles: new Map(),
   };
   setPicking(false);
   closeDialog();
@@ -182,6 +182,8 @@ function showTip(text) {
 }
 
 const sideways = matchMedia('(orientation: landscape) and (max-height: 520px)');
+const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const SETTLE_TIME = 600;
 
 function fillScreen() {
   // iOS makes a home screen app's viewport shorter than the screen by the status bar and clips fixed or hidden overflow to it.
@@ -531,6 +533,7 @@ function update(dt) {
   scene.movers = scene.movers.filter((mover) => {
     if (!advanceMover(mover, dt)) return true;
     game.arrive(mover.id);
+    if (!calmMotion.matches) scene.settles.set(mover.id, 0);
     save();
     return false;
   });
@@ -543,6 +546,10 @@ function update(dt) {
     return p.age < p.life;
   });
   scene.shouts = scene.shouts.filter((shout) => (shout.age += dt) < shout.life);
+  for (const [id, age] of scene.settles) {
+    if (age + dt > SETTLE_TIME) scene.settles.delete(id);
+    else scene.settles.set(id, age + dt);
+  }
   scene.nudges.clear();
   scene.bumps = scene.bumps.filter((bump) => {
     bump.t += dt / Math.min(420, 180 + bump.reach);
@@ -706,7 +713,7 @@ function openMenu() {
 
 function isBusy() {
   return (
-    scene.movers.length || scene.walkers.length || scene.leaving.length || scene.puffs.length || scene.bumps.length || scene.nudges.size || scene.confetti.length || scene.shouts.length ||
+    scene.movers.length || scene.walkers.length || scene.leaving.length || scene.puffs.length || scene.bumps.length || scene.nudges.size || scene.confetti.length || scene.shouts.length || scene.settles.size ||
     scene.picking || scene.hintCar >= 0 || game.waiting() > 0
   );
 }

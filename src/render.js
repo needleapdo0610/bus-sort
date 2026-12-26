@@ -22,6 +22,12 @@ export const SLOT_HEADING = -Math.PI / 2 - SLOT_TILT;
 
 const mix = (a, b, t) => a + (b - a) * t;
 
+// Damped spring (stiffness 520, damping 15) starting squashed: the landing bounce of a parked car.
+const SPRING_W = Math.sqrt(520);
+const SPRING_ZETA = 15 / (2 * SPRING_W);
+const SPRING_WD = SPRING_W * Math.sqrt(1 - SPRING_ZETA ** 2);
+const settleSpring = (t) => 0.08 * Math.exp(-SPRING_ZETA * SPRING_W * t) * Math.cos(SPRING_WD * t);
+
 function buildRing(cx, cy, outerX, outerY) {
   const innerX = outerX * 0.55;
   const innerY = outerY * 0.42;
@@ -282,10 +288,10 @@ export class Renderer {
 
   drawCar({ type, color, mystery, held = false }, pose, { cached = false, arrow = true } = {}) {
     const { heading, scale } = pose;
-    const render = (ctx) => paintCar(ctx, { type, color, mystery, held, heading, scale, arrow });
+    const render = (ctx) => paintCar(ctx, { type, color, mystery, held, heading, scale, arrow, theme: this.theme });
     if (cached) {
-      const size = (CAR_TYPES[type].length + 6) * scale + 14;
-      const key = `${type}|${mystery ? 'x' : color}|${held}|${heading.toFixed(3)}|${scale.toFixed(3)}|${arrow}`;
+      const size = (CAR_TYPES[type].length + 6) * scale + 30;
+      const key = `${type}|${mystery ? 'x' : color}|${held}|${this.theme}|${heading.toFixed(3)}|${scale.toFixed(3)}|${arrow}`;
       this.drawSprite(this.sprite(key, size, size, render), pose.x, pose.y);
       return;
     }
@@ -480,7 +486,18 @@ export class Renderer {
     game.slots.forEach((id, i) => {
       if (id < 0 || game.status[id] !== STATUS.PARKED) return;
       const pose = this.slotPose(i, game.slots.length);
-      this.drawCar(look(id), pose, { cached: true, arrow: false });
+      const age = scene.settles?.get(id);
+      if (age === undefined) this.drawCar(look(id), pose, { cached: true, arrow: false });
+      else {
+        // A parked car lands with a small damped squash and rebound.
+        const grow = 1 + settleSpring(age / 1000);
+        ctx.save();
+        ctx.translate(pose.x, pose.y);
+        ctx.scale(grow, 2 - grow);
+        ctx.translate(-pose.x, -pose.y);
+        this.drawCar(look(id), pose, { cached: true, arrow: false });
+        ctx.restore();
+      }
       ctx.save();
       ctx.translate(pose.x + 6, this.slotArea.y + this.slotArea.h + 13);
       paintSeatCounter(ctx, game.seatsLeft(id) + (scene.boarding.get(id) ?? 0), game.colors[id], this.slotCenter(i, count).pitch - 3);

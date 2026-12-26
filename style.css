@@ -26,7 +26,8 @@ button { font: inherit; color: inherit; border: 0; touch-action: manipulation; }
   width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border-radius: 12px; pointer-events: auto;
   background: linear-gradient(#5fc6ff, #2f9ff0); box-shadow: 0 3px 0 #1a6fb8, inset 0 0 0 2px rgba(255, 255, 255, .35);
 }
-#hud button:active { transform: translateY(2px); box-shadow: 0 1px 0 #1a6fb8; }
+#hud button { transition: transform .08s ease-out, box-shadow .08s ease-out; }
+#hud button:active { transform: translateY(2px) scale(.94); box-shadow: 0 1px 0 #1a6fb8; }
 #hud > div:not(#title) { display: flex; gap: 8px; }
 #hud > div:last-child { justify-self: end; }
 #speed { color: #fff; font-size: 18px; font-weight: 900; text-shadow: 0 1px 2px #0b4a86; }
@@ -66,7 +67,8 @@ button { font: inherit; color: inherit; border: 0; touch-action: manipulation; }
   position: absolute; left: -6px; right: -6px; bottom: 6px; font-size: 14.5px; line-height: 1.2; font-weight: 900; white-space: nowrap;
   -webkit-text-stroke: 4px #17599c; paint-order: stroke fill;
 }
-#tools button:active { transform: translateY(4px); box-shadow: 0 1px 0 var(--button-base), inset 0 -4px 0 rgba(16, 92, 170, .35); }
+#tools button { transition: transform .08s ease-out, box-shadow .08s ease-out; }
+#tools button:active { transform: translateY(4px) scale(.97); box-shadow: 0 1px 0 var(--button-base), inset 0 -4px 0 rgba(16, 92, 170, .35); }
 #tools button svg { transition: transform .2s cubic-bezier(.2, 1.9, .4, 1); }
 #tools button:active svg { transform: scale(1.18) rotate(-5deg); }
 #tools button.active svg { animation: hover .7s ease-in-out infinite alternate; }
@@ -191,3 +193,4 @@ body[data-screen] > :is(#hud, #count, #tip, #tools, #toast) { visibility: hidden
 @keyframes pop { from { transform: scale(.88); opacity: 0; } }
 @media (orientation: landscape) and (max-height: 520px) { #rotate { display: grid; } }
 @media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important; } }
+
