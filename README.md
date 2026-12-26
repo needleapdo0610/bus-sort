@@ -9,4 +9,6 @@ Plain HTML, Canvas and ES modules. No dependencies and no build step.
 - `npm run serve`, then `node tools/e2e.mjs`: playthroughs in headless Chrome (macOS)
 - `?level=60` opens any level without touching saved progress
 
+iOS keeps the progress of a home screen icon inside that icon and deletes both together. `src/backup.js` turns progress into a short link the player can keep and paste back.
+
 Bump `CACHE` in `sw.js` with every release, otherwise installed copies keep the old files.

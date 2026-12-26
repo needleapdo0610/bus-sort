@@ -95,6 +95,7 @@ body[data-screen] > :is(#hud, #count, #tip, #tools, #toast) { visibility: hidden
 #home .big small { display: block; font-size: 15px; }
 #home .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: min(290px, 100%); }
 #home .pair button { width: auto; min-height: 46px; font-size: 14.5px; }
+#home #backup { grid-column: 1 / -1; }
 #home button:active { transform: translateY(3px); }
 .star-total { justify-self: end; padding: 5px 13px; border-radius: 15px; background: rgba(20, 28, 55, .78); color: #ffd84a; font-size: 16px; font-weight: 900; }
 #home .star-total { position: absolute; right: 16px; top: calc(env(safe-area-inset-top) + 14px); }

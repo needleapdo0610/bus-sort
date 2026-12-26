@@ -277,6 +277,59 @@ async function homeAndLevels() {
   check(!page.errors.length, page.errors.join('\n'));
 }
 
+async function backups() {
+  const old = await openPage('./', undefined, seed(12));
+  await old.go('./', { enter: false });
+  const text = (page, id) => page.evaluate(`document.getElementById('${id}').textContent`);
+  check((await text(old, 'play-number')) === '第 12 關', 'a save from the first release was not kept');
+
+  const page = await openPage('./', undefined, `localStorage.setItem('bus-sort-save-v1', JSON.stringify({ number: 24, sound: false, stars: { 3: 2, 4: 3 } }))`);
+  await page.go('./', { enter: false });
+  await page.evaluate(`Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.copied = t; } } })`);
+  await page.clickOn('#backup');
+  await sleep(300);
+  await page.shot('backup');
+  await page.clickOn('#dialog-actions .primary');
+  await sleep(200);
+  const link = await page.evaluate('copied');
+  check(link.endsWith('#progress=24.3-23'), `backup link: ${link}`);
+
+  const saved = (target) => target.evaluate(`JSON.parse(localStorage.getItem('bus-sort-save-v1'))`);
+  const pasted = await openPage('./');
+  await pasted.go('./', { enter: false });
+  await pasted.evaluate(`window.prompt = () => 'my backup: ${link}'`);
+  await pasted.clickOn('#backup');
+  await pasted.clickOn('#dialog-actions button:nth-child(2)');
+  await sleep(200);
+  await pasted.shot('restore');
+  await pasted.clickOn('#dialog-actions .primary');
+  await sleep(1500);
+  const after = await saved(pasted);
+  check(after.frontier === 24 && after.number === 24 && after.stars[4] === 3, `after restore: ${JSON.stringify([after.frontier, after.number, after.stars])}`);
+  check((await text(pasted, 'play-number')) === '第 24 關', 'home does not show the restored level');
+
+  const opened = await openPage('./');
+  await opened.go('about:blank').catch(() => {});
+  await opened.go(new URL(link).hash.replace(/^/, './'), { enter: false });
+  check((await text(opened, 'dialog-title')) === '還原進度？' && !(await opened.evaluate('location.hash')), 'opening a backup link does not offer to restore it');
+  await opened.clickOn('#dialog-actions button:nth-child(2)');
+  check((await saved(opened)).frontier === 1, 'a declined backup was restored');
+
+  const standalone = (value) => ({ source: `Object.defineProperty(Navigator.prototype, 'standalone', { get: () => ${value} })` });
+  const safari = await openPage('./', undefined, seed(24));
+  await safari.call('Page.addScriptToEvaluateOnNewDocument', standalone(false));
+  await safari.go('./');
+  await sleep(400);
+  const cookie = await safari.evaluate('document.cookie');
+  check(cookie === 'progress=24', `cookie for a new icon: ${cookie}`);
+  const icon = await openPage('./');
+  await icon.evaluate(`localStorage.clear(); document.cookie = 'progress=24.3-23; path=' + location.pathname`);
+  await icon.call('Page.addScriptToEvaluateOnNewDocument', standalone(true));
+  await icon.go('./', { enter: false });
+  check((await text(icon, 'play-number')) === '第 24 關' && (await text(icon, 'home-stars')) === '★ 5', 'a new icon did not take over the progress');
+  for (const each of [old, page, pasted, opened, safari, icon]) check(!each.errors.length, each.errors.join('\n'));
+}
+
 async function themes() {
   const page = await openPage('./', undefined, seed(24));
   const seen = () => page.evaluate(`(() => {
@@ -412,6 +465,7 @@ async function worksOffline() {
 }
 
 const scenarios = {
+  'backup and new icon': backups,
   ...(base.startsWith('https:') && { 'offline': worksOffline }),
   'restart clears helicopter': restartClearsHelicopter,
   'rotation': survivesRotation,

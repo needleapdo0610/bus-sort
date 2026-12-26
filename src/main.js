@@ -3,6 +3,7 @@ import { FEATURE_LEVELS, TIERS, generateLevel, tierOf } from './generator.js';
 import { CAR_TYPES, carBox, freeDistance, garageBox } from './geometry.js';
 import { shuffleCarColors } from './bots.js';
 import { createRng } from './rng.js';
+import { carryIntoIcon, decodeProgress, mergeProgress, progressFromSafari, progressLink } from './backup.js';
 import { createScreens, goalList, starText, starsFor } from './screens.js';
 import { preventZoom } from './zoom.js';
 import { ROAD_ROWS, Renderer, SLOT_HEADING, pointOn, smoothPath } from './render.js';
@@ -63,6 +64,7 @@ function writeStore() {
   } catch {
     toast('無法儲存進度，手機空間可能不足');
   }
+  carryIntoIcon(store);
 }
 
 const levelCache = new Map();
@@ -616,6 +618,56 @@ function toggleTheme() {
   writeStore();
 }
 
+const describe = ({ frontier, stars }) => `第 ${frontier} 關・★ ${Object.values(stars).reduce((sum, count) => sum + count, 0)}`;
+
+function openBackup() {
+  openDialog({
+    title: '進度備份',
+    body: `目前進度：${describe(store)}\n刪除主畫面圖示時，iPhone 會一起刪掉裡面的進度。刪除前先複製備份，存到備忘錄，加回來後再貼上。`,
+    actions: [{ label: '複製備份', primary: true, run: copyBackup }, { label: '貼上備份', run: pasteBackup }, { label: '返回' }],
+  });
+}
+
+async function copyBackup() {
+  const link = progressLink(store);
+  try {
+    await navigator.clipboard.writeText(link);
+    openDialog({ title: '已複製備份', body: `${describe(store)}\n請貼到備忘錄保存`, actions: [{ label: '好', primary: true }] });
+  } catch {
+    prompt('請複製這段備份', link);
+  }
+}
+
+function pasteBackup() {
+  const text = prompt('貼上備份');
+  if (text) offerRestore(text);
+}
+
+function offerRestore(text) {
+  const progress = decodeProgress(text);
+  if (!progress) return openDialog({ title: '讀不到備份', body: '請確認整段備份都有貼上', actions: [{ label: '再試一次', primary: true, run: pasteBackup }, { label: '返回' }] });
+  openDialog({
+    title: '還原進度？',
+    body: `備份：${describe(progress)}\n目前：${describe(store)}\n每關會保留比較好的成績`,
+    actions: [{ label: '還原', primary: true, run: () => restore(progress) }, { label: '取消' }],
+  });
+}
+
+function restore(progress) {
+  mergeProgress(store, progress);
+  if (boardTouched()) writeStore();
+  else startLevel(store.frontier);
+  screens.openHome();
+}
+
+function offerLinkedBackup() {
+  if (!decodeProgress(location.hash)) return;
+  const text = location.hash;
+  history.replaceState(null, '', location.pathname + location.search);
+  screens.openHome();
+  offerRestore(text);
+}
+
 function openMenu() {
   const label = store.sound ? '關閉音效' : '開啟音效';
   openDialog({
@@ -709,11 +761,23 @@ $('restart').addEventListener('click', () => {
 addEventListener('resize', layout);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && scene && !scene.finished) save();
+  if (!document.hidden) navigator.serviceWorker?.getRegistration().then((registration) => registration?.update()).catch(() => {});
 });
+$('backup').addEventListener('click', openBackup);
+addEventListener('hashchange', offerLinkedBackup);
 
 preventZoom();
 if (typeof store.stars !== 'object' || !store.stars) store.stars = {};
 if (!(store.frontier >= 1)) store.frontier = store.number;
+const handedOver = progressFromSafari();
+if (handedOver) {
+  const untouched = store.frontier === 1 && !Object.keys(store.stars).length;
+  mergeProgress(store, handedOver);
+  if (untouched) {
+    store.number = store.frontier;
+    store.level = store.state = undefined;
+  }
+}
 if (store.theme !== 'dark') store.theme = 'light';
 applyTheme();
 setSoundEnabled(store.sound);
@@ -723,6 +787,18 @@ if (previewLevel) startLevel(previewLevel);
 else {
   if (!resumeSavedBoard()) startLevel(store.number);
   screens.openHome();
+  writeStore();
+  offerLinkedBackup();
 }
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  let updated = false;
+  const wasInstalled = Boolean(navigator.serviceWorker.controller);
+  const refresh = () => updated && document.body.dataset.screen === 'home' && $('overlay').hidden && location.reload();
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    updated = wasInstalled;
+    refresh();
+  });
+  document.addEventListener('visibilitychange', () => document.hidden || refresh());
+  if (location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
