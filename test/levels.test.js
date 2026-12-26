@@ -82,3 +82,19 @@ test('an attentive bot loses more often on harder tiers', () => {
   const [, normal, hard, extreme] = rates.map((r) => r.reduce((sum, rate) => sum + rate, 0) / r.length);
   assert.ok(normal < 0.75 && hard < normal - 0.1 && extreme < hard, `${normal} ${hard} ${extreme}`);
 });
+
+test('from level 25 every level mixes at least two mechanics, and neighbours differ', () => {
+  const mechanics = {
+    twoRoads: (l) => l.leftCount > 0 && l.leftCount < l.queue.length,
+    ice: (l) => l.cars.some((c) => c.ice),
+    masks: (l) => l.masks?.length > 0,
+    link: (l) => l.cars.some((c) => c.linkedTo !== undefined),
+    mystery: (l) => l.cars.some((c) => c.mystery),
+    garage: (l) => l.garages.length > 0,
+    lock: (l) => l.cars.some((c) => c.lockedBy !== undefined),
+  };
+  const mixOf = (l) => Object.keys(mechanics).filter((name) => mechanics[name](l)).join('+');
+  for (const level of levels.slice(24)) assert.ok(mixOf(level).split('+').length >= 2, `level ${level.number}: ${mixOf(level)}`);
+  const distinct = new Set(levels.slice(24, 124).map(mixOf));
+  assert.ok(distinct.size >= 30, `only ${distinct.size} combinations in levels 25-124`);
+});

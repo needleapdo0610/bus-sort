@@ -5,7 +5,7 @@ import { Game, LANES } from './engine.js';
 import { playOut } from './bots.js';
 import { createRng, mixSeed } from './rng.js';
 
-export const FEATURE_LEVELS = { twoRoads: 6, mystery: 9, garage: 13, ice: 17, masks: 21, lock: 26, link: 31 };
+export const FEATURE_LEVELS = { twoRoads: 5, mystery: 7, garage: 10, ice: 13, masks: 16, lock: 19, link: 23 };
 export const TIERS = ['簡單', '普通', '困難', '超難'];
 
 const HALF_WIDTH = 49;
@@ -23,47 +23,65 @@ const LINK_REACH = 17;
 const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
 
 function baseCarCount(level) {
-  if (level <= 5) return lerp(6, 16, (level - 1) / 4);
-  if (level <= 15) return lerp(17, 26, (level - 6) / 9);
-  if (level <= 30) return lerp(26, 36, (level - 16) / 14);
-  if (level <= 60) return lerp(36, 44, (level - 31) / 29);
-  return lerp(44, 50, (level - 61) / 60);
+  if (level <= 4) return lerp(6, 15, (level - 1) / 3);
+  if (level <= 15) return lerp(18, 30, (level - 5) / 10);
+  if (level <= 30) return lerp(30, 40, (level - 16) / 14);
+  if (level <= 50) return lerp(40, 46, (level - 31) / 19);
+  return lerp(46, 50, (level - 51) / 30);
 }
 
 function colorCount(level) {
   if (level === 1) return 3;
   if (level <= 3) return 4;
-  if (level <= 6) return 5;
-  if (level <= 11) return 6;
-  if (level <= 19) return 7;
+  if (level <= 5) return 5;
+  if (level <= 9) return 6;
+  if (level <= 14) return 7;
   return 8;
 }
 
 export function tierOf(level) {
   if (level <= 3) return 0;
   if (level % 10 === 0) return 3;
-  if (level % 5 === 0 || (level > 20 && level % 5 === 3)) return 2;
-  return level < 40 && level % 10 === 1 ? 0 : 1;
+  if (level % 5 === 0 || (level > 15 && level % 5 === 3) || (level > 50 && level % 10 === 7)) return 2;
+  return level <= 11 && level % 10 === 1 ? 0 : 1;
+}
+
+// Every level past the tutorials puts one or more unlocked mechanics in the spotlight: they are sure to appear and come
+// in bigger doses, so neighbouring levels lean on different tricks instead of all sharing the same loose mix.
+const MIXABLE = ['mystery', 'garage', 'ice', 'masks', 'lock', 'link', 'twoRoads'];
+
+function spotlightOf(level, tier) {
+  const unlocked = MIXABLE.filter((name) => level > FEATURE_LEVELS[name]);
+  if (level < 8 || !unlocked.length) return [];
+  const count = Math.min(unlocked.length, level < 25 ? 1 : level < 60 ? 2 : tier >= 2 ? 3 : 2);
+  return createRng(mixSeed(level, 0x5f0)).shuffle(unlocked).slice(0, count);
 }
 
 export function levelSpec(level) {
   const tier = tierOf(level);
-  const progress = 1 - Math.exp(-(level - 1) / 30);
+  const progress = 1 - Math.exp(-(level - 1) / 20);
   const cars = Math.round(baseCarCount(level) * [0.85, 1, 1.05, 1.1][tier]);
-  const feature = (name, options) => (level >= FEATURE_LEVELS[name] ? { chance: level === FEATURE_LEVELS[name] ? 1 : 0.45, ...options } : null);
+  const spotlight = spotlightOf(level, tier);
+  const mix = lerp(0.4, 0.6, progress);
+  const feature = (name, options, heavy) => {
+    if (level < FEATURE_LEVELS[name]) return null;
+    if (level === FEATURE_LEVELS[name]) return { chance: 1, ...options };
+    return spotlight.includes(name) ? { chance: 1, ...options, ...heavy } : { chance: mix, ...options };
+  };
   return {
     level,
     tier,
+    spotlight,
     cars: Math.min(50, Math.max(6, cars)),
     colors: colorCount(level),
-    target: [lerp(1, 0.8, progress), lerp(0.85, 0.5, progress), lerp(0.6, 0.25, progress), lerp(0.4, 0.1, progress)][tier],
+    target: [lerp(0.95, 0.75, progress), lerp(0.8, 0.4, progress), lerp(0.55, 0.18, progress), lerp(0.35, 0.07, progress)][tier],
     twoRoads: feature('twoRoads'),
-    mystery: feature('mystery', { share: 0.15 + 0.15 * progress }),
-    garage: feature('garage', { max: level < 40 ? 1 : 2 }),
-    ice: feature('ice', { max: level < 40 ? 2 : 4 }),
-    masks: feature('masks', { share: 0.25 + 0.3 * progress }),
-    lock: feature('lock', { max: level < 45 ? 1 : 3 }),
-    link: feature('link', { max: level < 50 ? 1 : 2 }),
+    mystery: feature('mystery', { share: 0.15 + 0.15 * progress }, { share: 0.3 + 0.15 * progress }),
+    garage: feature('garage', { max: level < 35 ? 1 : 2, stack: 4 }, { max: level < 35 ? 2 : 3, stack: 5 }),
+    ice: feature('ice', { max: level < 35 ? 2 : 4 }, { max: level < 35 ? 4 : 6 }),
+    masks: feature('masks', { share: 0.25 + 0.3 * progress }, { share: 0.5 + 0.3 * progress }),
+    lock: feature('lock', { max: level < 35 ? 1 : 3 }, { max: level < 35 ? 2 : 3 }),
+    link: feature('link', { max: level < 40 ? 1 : 2 }, { max: level < 40 ? 2 : 3 }),
     typeWeights: level <= 3 ? [0.8, 0.2, 0] : tier >= 2 ? [0.3, 0.4, 0.3] : [0.5, 0.34, 0.16],
   };
 }
@@ -164,7 +182,7 @@ function placeGarages(rng, spec) {
     const x = round((rng.next() * 2 - 1) * spread);
     const y = round((rng.next() * 2 - 1) * spread);
     const [dx, dy] = rotate(GARAGE_SIZE / 2 + CAR_TYPES[type].length / 2 + 0.5, 0, angle);
-    const garage = { x, y, angle, stack: rng.int(2, 4), exit: { x: round(x + dx), y: round(y + dy), angle, type } };
+    const garage = { x, y, angle, stack: rng.int(2, spec.garage.stack), exit: { x: round(x + dx), y: round(y + dy), angle, type } };
     const footprint = [garageBox(garage, GAP), carBox(garage.exit, GAP)];
     const clash = garages.some((other) => {
       const theirs = [garageBox(other), carBox(other.exit)];
