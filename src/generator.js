@@ -24,8 +24,8 @@ const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
 
 function baseCarCount(level) {
   if (level <= 4) return lerp(6, 15, (level - 1) / 3);
-  if (level <= 15) return lerp(18, 30, (level - 5) / 10);
-  if (level <= 30) return lerp(30, 40, (level - 16) / 14);
+  if (level <= 15) return lerp(20, 32, (level - 5) / 10);
+  if (level <= 30) return lerp(32, 40, (level - 16) / 14);
   if (level <= 50) return lerp(40, 46, (level - 31) / 19);
   return lerp(46, 50, (level - 51) / 30);
 }
@@ -67,7 +67,7 @@ export function isMessy(level) {
 export function levelSpec(level) {
   const tier = tierOf(level);
   const messy = isMessy(level);
-  const progress = 1 - Math.exp(-(level - 1) / 20);
+  const progress = 1 - Math.exp(-(level - 1) / 10);
   const cars = Math.round(baseCarCount(level) * [0.85, 1, 1.05, 1.1][tier]);
   const spotlight = spotlightOf(level, tier);
   const mix = lerp(0.4, 0.6, progress);
@@ -83,7 +83,7 @@ export function levelSpec(level) {
     messy,
     cars: messy ? Math.min(64, Math.round(cars * 1.3)) : Math.min(50, Math.max(6, cars)),
     colors: colorCount(level),
-    target: [lerp(0.95, 0.75, progress), lerp(0.8, 0.4, progress), lerp(0.55, 0.18, progress), lerp(0.35, 0.07, progress)][tier],
+    target: [lerp(0.95, 0.75, progress), lerp(0.8, 0.35, progress), lerp(0.5, 0.15, progress), lerp(0.3, 0.06, progress)][tier],
     twoRoads: feature('twoRoads'),
     mystery: feature('mystery', { share: 0.15 + 0.15 * progress }, { share: 0.3 + 0.15 * progress }),
     garage: feature('garage', { max: level < 35 ? 1 : 2, stack: 4 }, { max: level < 35 ? 2 : 3, stack: 5 }),
