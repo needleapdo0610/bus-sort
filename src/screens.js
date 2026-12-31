@@ -1,5 +1,8 @@
-import { paintCar, paintPerson } from './art.js';
+import { PALETTE, rgbOf } from './art.js';
 import { TIERS, tierOf } from './generator.js';
+import { Stage } from './gl.js';
+import { createShapes } from './models.js';
+import { SOFT_LIGHT } from './portrait.js';
 
 const PAGE_SIZE = 20;
 export const LAST_LEVEL = 9999;
@@ -25,23 +28,29 @@ export function goalList(used) {
   });
 }
 
+// The picture on the title page: a coach, a hatchback and the people waiting for them.
 function paintHomeArt() {
-  const canvas = $('home-art');
-  const ratio = Math.min(3, window.devicePixelRatio || 1) * (innerWidth > 480 ? 2 : 1);
-  canvas.width = 340 * ratio;
-  canvas.height = 190 * ratio;
-  const ctx = canvas.getContext('2d');
-  ctx.scale(ratio, ratio);
-  const place = (x, y, scale, paint) => {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(scale, scale);
-    paint();
-    ctx.restore();
+  const stage = new Stage($('home-art'), createShapes(), { clear: true });
+  const paint = () => {
+    stage.resize(340, 190, Math.min(3, window.devicePixelRatio || 1) * (innerWidth > 480 ? 2 : 1));
+    const shadow = stage.picture('shadow', 64, 64, (ctx) => {
+      const fill = ctx.createRadialGradient(0, 0, 0, 0, 0, 32);
+      fill.addColorStop(0, 'rgba(20,30,70,.5)');
+      fill.addColorStop(1, 'rgba(20,30,70,0)');
+      ctx.fillStyle = fill;
+      ctx.fillRect(-32, -32, 64, 64);
+    });
+    const place = (name, x, y, heading, scale, color, width) => {
+      stage.drawPicture('ground', shadow, x, y + 2, { scaleX: width / 64, scaleY: (width * 0.55) / 64, flat: true });
+      stage.drawShape(name, x, y, 0, heading, scale, scale, scale, rgbOf(color));
+    };
+    [6, 1, 2, 3, 4, 5, 7, 0].forEach((color, i) => place('person', 30 + i * 40, 76 - (i % 2) * 12, Math.PI / 2, 1.5, PALETTE[color].person, 46));
+    place('l', 112, 150, 0.12, 9, PALETTE[2].bus, 230);
+    place('s', 266, 156, 0.3, 9, PALETTE[0].bus, 160);
+    stage.render(SOFT_LIGHT);
   };
-  [0, 1, 2, 3, 4, 5, 6].forEach((color, i) => place(46 + i * 41, 66 - (i % 2) * 14, 3, () => paintPerson(ctx, color, i % 4)));
-  place(118, 138, 1, () => paintCar(ctx, { type: 'l', color: 3, heading: 0, scale: 8.6, arrow: false }));
-  place(268, 146, 1, () => paintCar(ctx, { type: 's', color: 0, heading: 0, scale: 8.6, arrow: false }));
+  stage.onRestore = paint;
+  paint();
 }
 
 export function createScreens({ store, onPlay, onPickLevel, onClose }) {
@@ -105,7 +114,11 @@ export function createScreens({ store, onPlay, onPickLevel, onClose }) {
     },
   };
 
-  paintHomeArt();
+  try {
+    paintHomeArt();
+  } catch {
+    $('home-art').hidden = true;
+  }
   $('play').addEventListener('click', onPlay);
   $('newest').addEventListener('click', () => onPickLevel(store.frontier));
   $('choose').addEventListener('click', screens.openLevels);

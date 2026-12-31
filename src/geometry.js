@@ -1,8 +1,10 @@
 export const CAR_TYPES = {
-  s: { capacity: 12, length: 10, width: 6.2 },
-  m: { capacity: 24, length: 14.5, width: 7.2 },
-  l: { capacity: 40, length: 21, width: 8.4 },
+  s: { capacity: 12, length: 11.6, width: 6.6 },
+  m: { capacity: 24, length: 13.4, width: 6.6 },
+  l: { capacity: 40, length: 18.6, width: 6.6 },
 };
+// Boards saved before the straight car park were laid out for these sizes, so their vehicles keep them until the level is over.
+export const OLD_CAR_SIZES = { s: { length: 10, width: 6.2 }, m: { length: 14.5, width: 7.2 }, l: { length: 21, width: 8.4 } };
 export const GARAGE_SIZE = 10;
 
 const EXIT_DISTANCE = 400;

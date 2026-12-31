@@ -1,60 +1,40 @@
-import {
-  PALETTE, PERSON_SIZE, paintBadge, paintBarrier, paintCar, paintChain, paintField, paintGarage, paintGoSign, paintShoutText, paintHelicopter, paintIce, paintPerson, paintPuff,
-  paintSeatCounter, paintSlot, roundRect,
-} from './art.js';
-import { ENTRY_ROW, LANES, LEFT_ENTRY_ROW, RING_ROWS, STATUS } from './engine.js';
-import { lotBounds } from './generator.js';
-import { CAR_TYPES } from './geometry.js';
+import { PALETTE, paintBadge, paintCount, paintPlus, paintQuestion, paintSeats, paintVip, rgbOf } from './art.js';
+import { paintBackdrop } from './backdrop.js';
+import { ENTRY_ROW, LANES, LEFT_ENTRY_ROW, RING_ROWS, STATUS, VIP_SLOT } from './engine.js';
+import { BELT, lotBounds } from './generator.js';
+import { CAR_TYPES, OLD_CAR_SIZES } from './geometry.js';
+import { GROUND, RISE, Stage } from './gl.js';
+import { createShapes } from './models.js';
 
-const LOT_FILL = 0.94;
-const MAX_LOT_SCALE = 4;
-const MAX_WIDE_LOT_SCALE = 5.2;
-const MAX_PIXELS = 9e6;
-const WIDE_LOT_MARGIN = 30;
-const TIP_ROOM = 50;
+// Sizes and places are written for a screen 588 wide; `u` is how many points one of those takes on this screen.
+export const DESIGN = { width: 588, height: 1280, tools: 142 };
+const MIN_SQUEEZE = 0.72;
+const WIDE_DESIGN_HEIGHT = 745;
+const MAX_LOT_SCALE = 6.2;
+const MAX_PIXELS = 7e6;
+const WIDE_LOT_MARGIN = 34;
 const SLOT_COLUMNS = 7;
-const SLOT_TILT = 0.3;
-export const ROAD_ROWS = 18;
-const EXIT_ANGLE = Math.PI / 2 - 0.35;
-const CORNER = 26;
-const STEP_TIME = 90;
-const WAITING_ROW = 2.6;
-const RING_HEADROOM = 18;
+const SLOT_TILT = (15 * Math.PI) / 180;
+const BAY_SCALE = 4.7;
+const ROOF = 5.1;
 const HIDDEN_COLOR = -1;
-
-export const SLOT_HEADING = -Math.PI / 2 - SLOT_TILT;
+const ROW_GAP = 20.5;
+const LANE_GAP = 18;
+const PERSON = 1.15;
 
 const mix = (a, b, t) => a + (b - a) * t;
 
-// Damped spring (stiffness 520, damping 15) starting squashed: the landing bounce of a parked car.
-const SPRING_W = Math.sqrt(520);
-const SPRING_ZETA = 15 / (2 * SPRING_W);
-const SPRING_WD = SPRING_W * Math.sqrt(1 - SPRING_ZETA ** 2);
-const settleSpring = (t) => 0.08 * Math.exp(-SPRING_ZETA * SPRING_W * t) * Math.cos(SPRING_WD * t);
+// Directions on screen and on the ground differ, because the ground is seen at an angle.
+export const groundHeading = (dx, dy) => Math.atan2(dy / GROUND, dx);
+export const SLOT_HEADING = groundHeading(-Math.sin(SLOT_TILT), -Math.cos(SLOT_TILT));
 
-function buildRing(cx, cy, outerX, outerY) {
-  const innerX = outerX * 0.55;
-  const innerY = outerY * 0.42;
-  const samples = [];
-  let length = 0;
-  const steps = 720;
-  for (let i = 0; i <= steps; i++) {
-    const angle = EXIT_ANGLE - (i / steps) * Math.PI * 2;
-    const x = (Math.cos(angle) * (outerX + innerX)) / 2;
-    const y = (Math.sin(angle) * (outerY + innerY)) / 2;
-    if (i) length += Math.hypot(x - samples[i - 1].x, y - samples[i - 1].y);
-    samples.push({ x, y, angle, length });
-  }
-  const angles = [];
-  for (let i = 0, k = 0; i <= RING_ROWS * 16; i++) {
-    const wanted = (i / (RING_ROWS * 16)) * length;
-    while (k < steps && samples[k].length < wanted) k++;
-    angles.push(samples[k].angle);
-  }
-  return { cx, cy, outerX, outerY, innerX, innerY, gate: outerX * 0.27, angles, spacing: length / RING_ROWS };
+export function unitFor(width, height, split) {
+  if (split) return Math.min((width - split) / DESIGN.width, height / WIDE_DESIGN_HEIGHT);
+  const squeeze = Math.min(1, Math.max(MIN_SQUEEZE, height / width / (DESIGN.height / DESIGN.width)));
+  return (width / DESIGN.width) * squeeze;
 }
 
-export function smoothPath(corners) {
+export function smoothPath(corners, radius = 26) {
   const path = [];
   let length = 0;
   const add = (x, y) => {
@@ -71,7 +51,7 @@ export function smoothPath(corners) {
     const into = Math.hypot(corner.x - before.x, corner.y - before.y);
     const out = Math.hypot(after.x - corner.x, after.y - corner.y);
     if (!into || !out) return;
-    const cut = Math.min(CORNER, into / 2, out / 2);
+    const cut = Math.min(radius, into / 2, out / 2);
     const from = { x: mix(corner.x, before.x, cut / into), y: mix(corner.y, before.y, cut / into) };
     const to = { x: mix(corner.x, after.x, cut / out), y: mix(corner.y, after.y, cut / out) };
     for (let k = 0; k <= 8; k++) {
@@ -88,176 +68,167 @@ export function pointOn(path, travelled) {
   const a = path[i - 1];
   const b = path[i];
   const t = Math.min(1, Math.max(0, (travelled - a.length) / (b.length - a.length)));
-  return { x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), heading: Math.atan2(b.y - a.y, b.x - a.x) };
+  return { x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), heading: groundHeading(b.x - a.x, b.y - a.y) };
 }
+
+const LIGHT = { light: { sky: [1.09, 1.09, 1.1], shade: [0.78, 0.77, 0.9] }, dark: { sky: [0.92, 0.94, 1.04], shade: [0.56, 0.57, 0.76] } };
 
 export class Renderer {
   constructor(canvas) {
     this.theme = 'light';
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
-    this.sprites = new Map();
+  }
+
+  // The drawing part starts on its first picture, so that layouts can be worked out without a screen.
+  get stage() {
+    if (!this.glStage) {
+      this.glStage = new Stage(this.canvas, createShapes());
+      this.glStage.onRestore = () => this.paint();
+    }
+    return this.glStage;
   }
 
   // Everything is laid out in phone-sized units; `zoom` is how many screen pixels one of them takes.
   // `split` is only given on wide screens: the car park fills everything left of it, the ring and parking slots go right of it.
-  layout({ width, height, top, bottom, zoom = 1, split = 0 }, level) {
-    const ratio = Math.min(Math.min(3, window.devicePixelRatio || 1) * zoom, Math.sqrt(MAX_PIXELS / (width * height)));
-    this.ratio = ratio;
-    this.zoom = zoom;
-    this.split = split;
-    this.width = width;
-    this.height = height;
-    this.canvas.width = Math.round(width * ratio);
-    this.canvas.height = Math.round(height * ratio);
-    this.sprites.clear();
+  layout({ width, height, bottom, zoom = 1, split = 0 }, level) {
+    this.ratio = Math.min(Math.min(3, window.devicePixelRatio || 1) * zoom, Math.sqrt(MAX_PIXELS / (width * height)));
+    Object.assign(this, { width, height, zoom, split, level });
+    const u = (this.u = unitFor(width, height, split));
+    const cx = split ? split + (width - split) / 2 : width / 2;
+    this.ring = { cx, cy: 253 * u, outer: 141 * u, hole: 61 * u, gate: 74 * u, gateAngle: 0.575 };
+    this.yardTop = 355 * u;
+    this.yardBottom = 549 * u;
+    this.slotLine = { y: 438 * u, first: cx - 204 * u, pitch: 61 * u, w: 45 * u, h: 66 * u };
+    this.outLane = 487 * u;
+    this.lane = split ? this.outLane : 567 * u;
+    this.roads = { left: this.buildRoad(-1), right: this.buildRoad(1) };
+    this.placeLot(level, bottom);
+    this.paint();
+  }
 
-    if (split) this.placeWide(top, bottom);
-    else this.placeTall(top, bottom);
-    this.personScale = Math.min(1.25, (this.ring.outerX - this.ring.innerX) / 54);
-    this.queueTop = top;
-    this.roads = { right: this.buildRoad('right') };
-    if (level.leftCount) this.roads.left = this.buildRoad('left');
-
+  placeLot(level, bottom) {
+    const { width, height, split, u, yardBottom } = this;
+    const margin = split ? WIDE_LOT_MARGIN : 8;
+    const area = split
+      ? { x: margin, y: margin, w: split - margin * 2, h: height - margin * 2 }
+      : { x: margin, y: yardBottom + 27 * u, w: width - margin * 2, h: bottom - yardBottom - 31 * u };
     const b = lotBounds(level);
-    const w = b.maxX - b.minX;
-    const h = b.maxY - b.minY;
-    this.scale = Math.min(split ? MAX_WIDE_LOT_SCALE : MAX_LOT_SCALE, LOT_FILL * Math.min(this.lotArea.w / w, this.lotArea.h / h));
-    this.originX = this.lotArea.x + this.lotArea.w / 2 - ((b.minX + b.maxX) / 2) * this.scale;
-    this.originY = this.lotArea.y + this.lotArea.h / 2 - ((b.minY + b.maxY) / 2) * this.scale;
-    this.carScale = Math.min(this.scale, (this.slotArea.h + 2) / CAR_TYPES.l.length);
-    this.background = this.paintLayer((ctx) => paintField(ctx, {
-      width, height, ring: this.ring, roads: Object.values(this.roads), yardTop: this.yardTop, yardBottom: this.yardBottom, lotBottom: bottom, split, theme: this.theme,
-    }));
-  }
-
-  placeTall(top, bottom) {
-    const { width } = this;
-    const usable = bottom - top;
-    const ringHeight = Math.min(200, Math.max(128, usable * 0.27));
-    const outerY = ringHeight / 2 - 5;
-    // Heads of the passengers on the far side of the ring stand above its edge, so keep them clear of the buttons.
-    const ringTop = top + RING_HEADROOM;
-    this.ring = buildRing(width / 2, ringTop + ringHeight / 2, Math.min(width * 0.37, outerY * 1.72), outerY);
-    this.yardTop = ringTop + ringHeight + 4;
-    const slotHeight = Math.min(58, Math.max(44, usable * 0.085));
-    this.slotArea = { x: 30, y: this.yardTop + 10, w: width - 60, h: slotHeight };
-    this.lane = this.slotArea.y + slotHeight + 26;
-    this.yardBottom = this.lane + 8;
-    this.lotArea = { x: 20, y: this.yardBottom + 12, w: width - 40, h: bottom - this.yardBottom - 26 };
-  }
-
-  placeWide(top, bottom) {
-    const { split } = this;
-    const column = this.width - split;
-    const slotHeight = 68;
-    const yardHeight = slotHeight + 58;
-    const room = bottom - TIP_ROOM - top - RING_HEADROOM - 4 - yardHeight;
-    const outerX = Math.min(column * 0.37, (Math.min(250, Math.max(128, room)) / 2 - 5) * 1.72);
-    const outerY = outerX / 1.72;
-    const spare = Math.max(0, room - outerY * 2 - 10);
-    const cy = top + RING_HEADROOM + spare * 0.55 + outerY + 5;
-    this.ring = buildRing(split + column / 2, cy, outerX, outerY);
-    this.yardTop = cy + outerY + 9;
-    this.slotArea = { x: split + 30, y: this.yardTop + 10, w: column - 60, h: slotHeight };
-    this.lane = this.slotArea.y + slotHeight + 26;
-    this.yardBottom = this.yardTop + yardHeight;
-    this.lotArea = { x: WIDE_LOT_MARGIN, y: WIDE_LOT_MARGIN, w: split - WIDE_LOT_MARGIN * 2, h: this.height - WIDE_LOT_MARGIN * 2 };
-  }
-
-  lotPose(car) {
-    return {
-      x: this.originX + car.x * this.scale,
-      y: this.originY + car.y * this.scale,
-      heading: (car.angle * Math.PI) / 180,
-      scale: this.scale,
+    const tall = (b.maxY - b.minY) * GROUND + ROOF * RISE;
+    this.scale = Math.min(MAX_LOT_SCALE * u * (split ? 1.5 : 1), area.w / (b.maxX - b.minX + (split ? 14 : 5)), area.h / (tall + (split ? 10 : 0)));
+    this.originX = area.x + area.w / 2 - ((b.minX + b.maxX) / 2) * this.scale;
+    this.originY = area.y + area.h / 2 - ((b.minY + b.maxY) / 2) * this.scale * GROUND + (ROOF * RISE * this.scale) / 2;
+    this.lotArea = area;
+    // Buses drive round the block just outside the outermost vehicles.
+    const reach = CAR_TYPES.s.width * 0.62;
+    this.around = {
+      left: Math.max(reach * this.scale * 0.7, this.originX + (b.minX - reach) * this.scale),
+      right: Math.min((split || width) - reach * this.scale * 0.7, this.originX + (b.maxX + reach) * this.scale),
+      top: split ? Math.max(12, this.originY + (b.minY - reach) * this.scale * GROUND) : this.lane,
+      bottom: Math.min(height - 4, this.originY + (b.maxY + reach) * this.scale * GROUND),
     };
   }
 
+  // A feeder comes down from above the screen and bends into the side of the ring. Everything is measured on the ground.
   buildRoad(side) {
-    const left = side === 'left';
-    const merge = this.ringSpot(left ? LEFT_ENTRY_ROW : ENTRY_ROW, (LANES - 1) / 2);
-    // The queue leaves the screen sideways below the buttons, so nobody waits under them.
-    const width = this.ring.outerX * 0.44;
-    const head = PERSON_SIZE.height * 0.62 * this.personScale;
-    const level = Math.min(merge.y, this.queueTop + width * 0.35 + head + 8);
-    const out = left ? -1 : 1;
-    let end = { x: left ? -90 : this.width + 90, y: level };
-    let bend = { x: merge.x + out * Math.max(24, (merge.y - level) * 1.2), y: level };
-    if (left && this.split) {
-      // The car park is on that side of a wide screen, so this queue comes in from the top instead.
-      end = { x: this.split + 9 + width / 2, y: -90 };
-      bend = { x: end.x, y: merge.y - 20 };
-    }
+    const { u } = this;
+    const { cx, cy } = this.ring;
+    // The points are given from the ring's middle, in design units on the ground, and run from the ring outwards.
+    const anchors = [[112, 14], [150, -8], [182, -48], [205, -98], [219, -152], [227, -210], [229, -270], [229, -340], [229, -440]];
     const points = [];
-    let length = 0;
-    for (let i = 0; i <= 80; i++) {
-      const t = i / 80;
-      const x = mix(mix(merge.x, bend.x, t), mix(bend.x, end.x, t), t);
-      const y = mix(mix(merge.y, bend.y, t), mix(bend.y, end.y, t), t);
-      if (i) length += Math.hypot(x - points[i - 1].x, y - points[i - 1].y);
-      points.push({ x, y, length });
+    const at = (i) => anchors[Math.max(0, Math.min(anchors.length - 1, i))];
+    for (let i = 0; i < anchors.length - 1; i++) {
+      for (let k = 0; k < 10; k++) {
+        const t = k / 10;
+        const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+        const curve = (a) => 0.5 * (2 * p1[a] + (p2[a] - p0[a]) * t + (2 * p0[a] - 5 * p1[a] + 4 * p2[a] - p3[a]) * t * t + (3 * p1[a] - p0[a] - 3 * p2[a] + p3[a]) * t * t * t);
+        points.push({ gx: curve(0) * side, gy: curve(1) });
+      }
     }
-    // The queue waits outside the ring, behind the point where its road leaves the ring's asphalt.
-    const { cx, cy, outerX, outerY, spacing } = this.ring;
-    const outside = (p) => ((p.x - cx) / (outerX + 4)) ** 2 + ((p.y - cy) / (outerY + 4)) ** 2 > 1;
-    const edge = points.find(outside) ?? points.at(-1);
-    const wait = Math.max(WAITING_ROW, edge.length / spacing + 0.9);
-    return { points, length, width, wait };
+    let length = 0;
+    points.forEach((p, i) => {
+      const [before, after] = [points[Math.max(0, i - 1)], points[Math.min(points.length - 1, i + 1)]];
+      if (i) length += Math.hypot(p.gx - before.gx, p.gy - before.gy);
+      const size = Math.hypot(after.gx - before.gx, after.gy - before.gy);
+      // Unit vector to the left of the way in.
+      Object.assign(p, { length, nx: (after.gy - before.gy) / size, ny: -(after.gx - before.gx) / size });
+    });
+    const place = (p, shift = 0) => ({ x: cx + (p.gx + p.nx * shift) * u, y: cy + (p.gy + p.ny * shift) * GROUND * u });
+    // The rails begin where they touch the ring's own rail.
+    const rails = (shift) => points.filter((p) => Math.hypot(p.gx + p.nx * shift, p.gy + p.ny * shift) >= 141).map((p) => place(p, shift));
+    // Positive shifts lie on the outer side of the bend for the right road and on the inner side for the left one.
+    const out = side;
+    return {
+      side, points: points.map((p) => place(p)), track: points, length, place, width: 84 * u,
+      outside: rails(43 * out), inside: rails(-43 * out),
+    };
   }
 
+  // Row 0 stands in the middle of the opening; higher rows have yet to reach it.
   ringSpot(row, lane) {
-    const { cx, cy, outerX, outerY, innerX, innerY, angles } = this.ring;
-    const turn = (((row / RING_ROWS) % 1) + 1) % 1;
-    const at = turn * (angles.length - 1);
-    const low = Math.floor(at);
-    const angle = mix(angles[low], angles[Math.min(low + 1, angles.length - 1)], at - low);
-    const t = 0.15 + (0.7 * lane) / (LANES - 1);
-    return { x: cx + Math.cos(angle) * mix(innerX, outerX, t), y: cy + Math.sin(angle) * mix(innerY, outerY, t) };
+    const { cx, cy } = this.ring;
+    const angle = Math.PI / 2 - (row / RING_ROWS) * Math.PI * 2;
+    const r = (72 + LANE_GAP * lane) * this.u;
+    return { x: cx + Math.cos(angle) * r, y: cy + Math.sin(angle) * r * GROUND };
   }
 
-  roadSpot(side, row, ringLane) {
-    const lane = side === 'left' ? ringLane : LANES - 1 - ringLane;
-    const { points, length, width } = this.roads[side];
-    const wanted = row * this.ring.spacing;
+  // Row 0 is the first one waiting outside the ring.
+  roadSpot(side, row, lane) {
+    const { track, length, place } = this.roads[side];
+    const wanted = 52 + row * ROW_GAP;
     if (wanted > length) return null;
-    const i = Math.max(1, points.findIndex((p) => p.length >= wanted));
-    const a = points[i - 1];
-    const b = points[i];
+    const i = Math.max(1, track.findIndex((p) => p.length >= wanted));
+    const [a, b] = [track[i - 1], track[i]];
     const t = (wanted - a.length) / (b.length - a.length);
-    const heading = Math.atan2(b.y - a.y, b.x - a.x);
-    const shift = (lane / (LANES - 1) - 0.5) * width * 0.7;
-    return { x: mix(a.x, b.x, t) - Math.sin(heading) * shift, y: mix(a.y, b.y, t) + Math.cos(heading) * shift, heading };
+    const p = { gx: mix(a.gx, b.gx, t), gy: mix(a.gy, b.gy, t), nx: mix(a.nx, b.nx, t), ny: mix(a.ny, b.ny, t) };
+    return place(p, (side === 'left' ? -1 : 1) * (lane - (LANES - 1) / 2) * LANE_GAP);
   }
 
-  boardingRoute(lane, slotIndex, slotCount) {
-    const start = this.ringSpot(0, lane);
-    const seat = this.slotPose(slotIndex, slotCount);
-    const ahead = CAR_TYPES.l.length * seat.scale * 0.2;
-    const end = { x: seat.x + Math.cos(seat.heading) * ahead, y: seat.y + Math.sin(seat.heading) * ahead };
-    const gateX = this.ring.cx + Math.max(-1, Math.min(1, (end.x - this.ring.cx) / 90)) * this.ring.gate * 0.6;
-    return { start, via: { x: gateX, y: this.ring.cy + this.ring.outerY }, end };
+  entryRow(side) {
+    return side === 'left' ? LEFT_ENTRY_ROW : ENTRY_ROW;
   }
 
   slotCenter(index, count) {
-    const columns = Math.max(SLOT_COLUMNS, count);
-    const pitch = Math.min(this.split ? 60 : 54, this.slotArea.w / columns);
-    return {
-      x: this.slotArea.x + this.slotArea.w / 2 + (index - (columns - 1) / 2) * pitch,
-      y: this.slotArea.y + this.slotArea.h / 2,
-      w: Math.min(this.split ? 42 : 36, pitch * 0.72),
-      h: this.slotArea.h,
-      pitch,
-    };
+    const { slotLine } = this;
+    // More than seven open slots share the same strip.
+    const squeeze = Math.min(1, SLOT_COLUMNS / Math.max(SLOT_COLUMNS, count));
+    const x = index === VIP_SLOT ? slotLine.first : slotLine.first + slotLine.pitch * (0.5 + (index + 0.5) * squeeze);
+    return { x, y: slotLine.y, w: slotLine.w * squeeze, h: slotLine.h, pitch: slotLine.pitch * squeeze };
   }
 
   slotPose(index, count) {
     const { x, y, w } = this.slotCenter(index, count);
-    return { x, y, heading: SLOT_HEADING, scale: Math.min(this.carScale, (w + 2) / CAR_TYPES.l.width) };
+    return { x: x + this.u, y: y + 6 * this.u, z: 0, heading: SLOT_HEADING, scale: BAY_SCALE * this.u * Math.min(1, w / (40 * this.u)) };
   }
 
-  approach(target) {
-    return { x: target.x + Math.tan(SLOT_TILT) * (this.lane - target.y), y: this.lane };
+  approach(target, lane = this.lane) {
+    return { x: target.x + Math.tan(SLOT_TILT) * (lane - target.y), y: lane };
+  }
+
+  sizeOf(type) {
+    if (!this.level.old) return { length: 1, width: 1 };
+    return { length: OLD_CAR_SIZES[type].length / CAR_TYPES[type].length, width: OLD_CAR_SIZES[type].width / CAR_TYPES[type].width };
+  }
+
+  lotPose(car) {
+    return { x: this.originX + car.x * this.scale, y: this.originY + car.y * this.scale * GROUND, z: 0, heading: (car.angle * Math.PI) / 180, scale: this.scale };
+  }
+
+  // Where the belt has carried a bus to, in car park units, or null while it is inside a tunnel.
+  beltPlace(car, beltTime) {
+    const { belt } = this.level;
+    const loop = belt.slots * BELT.pitch;
+    const x = ((((car.slot * BELT.pitch + (beltTime / 1000) * BELT.speed) % loop) + loop) % loop) - loop / 2;
+    return { x, inside: Math.abs(x) > belt.reach - CAR_TYPES.s.width * 0.4, hidden: Math.abs(x) > belt.reach + 7 };
+  }
+
+  beltPose(car, beltTime) {
+    const { x, hidden, inside } = this.beltPlace(car, beltTime);
+    return { ...this.lotPose({ x, y: car.y, angle: car.angle }), hidden, inside, lotX: x };
+  }
+
+  carPose(id, beltTime) {
+    const car = this.level.cars[id];
+    return car.belt ? this.beltPose(car, beltTime) : this.lotPose(car);
   }
 
   spareSlotAt(game, x, y) {
@@ -270,15 +241,9 @@ export class Renderer {
 
   driveRoute(start, slotIndex, slotCount) {
     const target = this.slotPose(slotIndex, slotCount);
-    const aside = this.split ? 8 : 12;
-    const edges = {
-      left: this.lotArea.x - aside,
-      right: this.lotArea.x + this.lotArea.w + aside,
-      top: this.split ? this.lotArea.y - aside : this.lane,
-      bottom: this.lotArea.y + this.lotArea.h + aside,
-    };
+    const edges = this.around;
     const dx = Math.cos(start.heading);
-    const dy = Math.sin(start.heading);
+    const dy = Math.sin(start.heading) * GROUND;
     const reach = (edge, from, step) => (Math.abs(step) < 1e-3 ? Infinity : (edge - from) / step);
     const tx = reach(dx > 0 ? edges.right : edges.left, start.x, dx);
     const ty = reach(dy > 0 ? edges.bottom : edges.top, start.y, dy);
@@ -289,7 +254,6 @@ export class Renderer {
       // Follow the edge of the car park round to its gate on the right.
       if (tx <= ty && dx < 0) {
         const around = (y) => Math.abs(exit.y - y) + Math.abs(this.lane - y);
-        exit.y = Math.max(edges.top, Math.min(edges.bottom, exit.y));
         const y = around(edges.top) < around(edges.bottom) ? edges.top : edges.bottom;
         points.push({ x: exit.x, y }, { x: edges.right, y });
       } else if (ty < tx) points.push({ x: edges.right, y: exit.y });
@@ -300,322 +264,295 @@ export class Renderer {
     } else if (tx <= ty) {
       points.push({ x: exit.x, y: edges.top });
     }
-    points.push(this.approach(target), target);
+    const straight = this.approach(target, target.y + 62 * this.u);
+    if (!this.split) points.push({ x: straight.x, y: this.lane });
+    points.push(straight, target);
     return points.map(({ x, y }) => ({ x, y }));
   }
 
-  paintLayer(paint) {
-    const layer = document.createElement('canvas');
-    layer.width = this.canvas.width;
-    layer.height = this.canvas.height;
-    const ctx = layer.getContext('2d');
-    ctx.scale(this.ratio, this.ratio);
-    paint(ctx);
-    return layer;
+  // Off the ring, through the opening, and up onto the bus.
+  boardingRoute(start, slotIndex, slotCount) {
+    const { cx, cy, outer, gate } = this.ring;
+    const seat = this.slotPose(slotIndex, slotCount);
+    const pull = Math.max(-1, Math.min(1, (seat.x - cx) / (150 * this.u)));
+    const door = { x: seat.x - 3 * this.u, y: seat.y - 12 * this.u };
+    const via = { x: mix(Math.max(cx - gate, Math.min(cx + gate, start.x)), cx + pull * gate * 0.9, 0.55), y: cy + outer * GROUND + 6 * this.u };
+    return { start, via, end: door, lift: ROOF * seat.scale * 0.8 };
   }
 
-  sprite(key, width, height, paint) {
-    let entry = this.sprites.get(key);
-    if (!entry) {
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.ceil(width * this.ratio);
-      canvas.height = Math.ceil(height * this.ratio);
-      const ctx = canvas.getContext('2d');
-      ctx.scale(this.ratio, this.ratio);
-      ctx.translate(width / 2, height / 2);
-      paint(ctx);
-      entry = { canvas, width, height };
-      this.sprites.set(key, entry);
-    }
-    return entry;
+  paint() {
+    const { width, height, ratio, u, split, stage, ring, yardTop, yardBottom, theme } = this;
+    if (!stage) return;
+    stage.resize(width, height, ratio);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    const ctx = canvas.getContext('2d');
+    ctx.scale(ratio, ratio);
+    paintBackdrop(ctx, { width, height, u, ring, roads: Object.values(this.roads), yardTop, yardBottom, split, theme });
+    stage.setBackdrop(canvas);
+    this.ready = true;
   }
 
-  drawSprite(entry, x, y) {
-    this.ctx.drawImage(entry.canvas, x - entry.width / 2, y - entry.height / 2, entry.width, entry.height);
+  shadow(x, y, wide, long, heading, strength) {
+    const disc = this.stage.picture('shadow', 64, 64, (ctx) => {
+      const fill = ctx.createRadialGradient(0, 0, 0, 0, 0, 32);
+      fill.addColorStop(0, 'rgba(16,16,44,1)');
+      fill.addColorStop(0.45, 'rgba(16,16,44,.72)');
+      fill.addColorStop(1, 'rgba(16,16,44,0)');
+      ctx.fillStyle = fill;
+      ctx.fillRect(-32, -32, 64, 64);
+    }, 1);
+    this.stage.drawPicture('ground', disc, x, y, { scaleX: long / 64, scaleY: wide / 64, turn: heading, alpha: strength, flat: true });
   }
 
-  drawCar({ type, color, mystery, held = false }, pose, { cached = false, arrow = true } = {}) {
-    const { heading, scale } = pose;
-    const render = (ctx) => paintCar(ctx, { type, color, mystery, held, heading, scale, arrow, theme: this.theme });
-    if (cached) {
-      const size = (CAR_TYPES[type].length + 6) * scale + 30;
-      const key = `${type}|${mystery ? 'x' : color}|${held}|${this.theme}|${heading.toFixed(3)}|${scale.toFixed(3)}|${arrow}`;
-      this.drawSprite(this.sprite(key, size, size, render), pose.x, pose.y);
-      return;
-    }
-    this.ctx.save();
-    this.ctx.translate(pose.x, pose.y);
-    render(this.ctx);
-    this.ctx.restore();
-  }
-
-  drawPerson(color, x, y, step, { size = 1, lean = 0, alpha = 1 } = {}) {
-    const { ctx } = this;
-    const grow = this.personScale;
-    const width = PERSON_SIZE.width * grow;
-    const height = PERSON_SIZE.height * grow;
-    const entry = this.sprite(`person|${color}|${step}`, width, height, (c) => {
-      c.scale(grow, grow);
-      paintPerson(c, color, step);
-    });
-    if (!lean && alpha === 1) {
-      ctx.drawImage(entry.canvas, x - width / 2, y - height * 0.62, width, height);
-      return;
-    }
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(lean);
-    ctx.globalAlpha = alpha;
-    ctx.drawImage(entry.canvas, (-width * size) / 2, -height * size * 0.62, width * size, height * size);
-    ctx.restore();
-  }
-
-  drawPassengers({ game, ringPhase, entering, roadSide, roadOffset, leadCell, time }) {
-    const crowd = [];
-    const stepOf = (seed) => (Math.floor(time / STEP_TIME) + seed) % 4;
-    let sign = null;
-    game.ring.forEach((color, cell) => {
-      if (color < 0) return;
-      const lane = cell % LANES;
-      const row = (Math.floor(cell / LANES) - game.exitRow + RING_ROWS) % RING_ROWS;
-      const spot = this.ringSpot(row - ringPhase, lane);
-      if (entering.has(cell)) {
-        const from = this.roadSpot(roadSide, this.roads[roadSide].wait, lane);
-        spot.x = mix(from.x, spot.x, ringPhase);
-        spot.y = mix(from.y, spot.y, ringPhase);
+  carShadow(type, pose, size) {
+    const spec = CAR_TYPES[type];
+    const long = (spec.length * size.length + 5) * 4;
+    const wide = (spec.width * size.width + 5) * 4;
+    const entry = this.stage.picture(`car-shadow|${type}`, long, wide, (ctx) => {
+      ctx.fillStyle = 'rgba(24,24,62,.085)';
+      for (let i = 0; i < 9; i++) {
+        const cut = i * 1.9;
+        ctx.beginPath();
+        ctx.roundRect(-long / 2 + cut, -wide / 2 + cut, long - cut * 2, wide - cut * 2, Math.max(2, 18 - cut));
+        ctx.fill();
       }
-      if (cell === leadCell) sign = spot;
-      crowd.push({ color, step: stepOf(cell * 3), ...spot });
-    });
-    const line = (side, from, to) => {
-      const firstRow = Math.floor(from / LANES);
-      const offset = game.head === 0 || side === roadSide ? roadOffset : 0;
-      for (let i = from; i < Math.min(to, (firstRow + ROAD_ROWS) * LANES); i++) {
-        const spot = this.roadSpot(side, Math.floor(i / LANES) - firstRow + this.roads[side].wait + offset, i % LANES);
-        if (!spot) continue;
-        if (game.head === 0 && i === 1) sign = spot;
-        crowd.push({ color: game.isMasked(i) ? HIDDEN_COLOR : game.queue[i], step: offset > 0 ? stepOf(i * 3) : 0, ...spot });
+    }, 1);
+    const k = pose.scale / 4;
+    const fade = 1 / (1 + (pose.z ?? 0) / (14 * pose.scale));
+    this.stage.drawPicture('ground', entry, pose.x + 0.35 * pose.scale, pose.y + 0.7 * pose.scale, { scaleX: k, turn: pose.heading, alpha: fade, flat: true });
+  }
+
+  drawCar(type, color, pose, { arrow = true, grow = 1, squash = 1, tilt = 0, light = 1, shadow = true } = {}) {
+    const size = this.sizeOf(type);
+    const paint = color === HIDDEN_COLOR ? [0.56, 0.6, 0.7] : rgbOf(PALETTE[color].bus);
+    const k = pose.scale * grow;
+    if (shadow) this.carShadow(type, pose, size);
+    this.stage.drawShape(arrow ? `${type}Arrow` : type, pose.x, pose.y, pose.z ?? 0, pose.heading, k * size.length, k * size.width, k * squash, paint.map((c) => c * light), { tilt });
+  }
+
+  drawPerson(color, x, y, { z = 0, size = 1, tilt = 0, heading = Math.PI / 2, shadow = true } = {}) {
+    const k = PERSON * this.u * size;
+    const paint = color === HIDDEN_COLOR ? [0.6, 0.64, 0.74] : rgbOf(PALETTE[color].person);
+    if (shadow) this.shadow(x, y + 1.5 * this.u, 27 * this.u * size, 27 * this.u * size, 0, 0.62);
+    this.stage.drawShape('person', x, y, z, heading, k, k, k, paint, { tilt });
+  }
+
+  drawCrowd(crowd, time) {
+    const { u } = this;
+    for (const p of crowd.people) {
+      const spread = p.pop;
+      if (spread <= 0) continue;
+      const hop = p.moving > 0 ? Math.abs(Math.sin(time / 62 + p.seed)) * 2.6 * u * Math.min(1, p.moving) : 0;
+      this.drawPerson(p.color, p.x, p.y, { z: hop, size: spread, heading: p.heading });
+      if (p.color === HIDDEN_COLOR && p.lane !== undefined && p.row % 2 === 0 && (p.lane === 1)) {
+        const mark = this.stage.picture('question', 26 * u, 26 * u, (ctx) => paintQuestion(ctx, 20 * u));
+        this.stage.drawPicture('top', mark, p.x + 9 * u, p.y - 24 * u);
       }
-    };
-    if (game.fromLeft()) line('left', game.head, game.leftEnd);
-    line('right', Math.max(game.head, game.leftEnd ?? 0), game.queue.length);
-    crowd.sort((a, b) => a.y - b.y);
-    for (const p of crowd) this.drawPerson(p.color, p.x, p.y, p.step);
-    if (game.fromLeft()) {
-      const spot = this.roadSpot('right', this.roads.right.wait - 0.7, (LANES - 1) / 2);
-      this.ctx.save();
-      this.ctx.translate(spot.x, spot.y);
-      this.ctx.rotate(spot.heading + Math.PI / 2);
-      paintBarrier(this.ctx, this.roads.right.width);
-      this.ctx.restore();
     }
-    if (!sign) return;
-    this.ctx.save();
-    this.ctx.translate(sign.x, sign.y - 8);
-    paintGoSign(this.ctx);
-    this.ctx.restore();
   }
 
-  drawPuff({ x, y, r, age, life }) {
-    const size = r * (age < 60 ? 0.5 + age / 120 : 1 - (age - 60) / (life - 60));
-    if (size <= 0.2) return;
-    this.ctx.save();
-    this.ctx.translate(x, y);
-    paintPuff(this.ctx, size);
-    this.ctx.restore();
-  }
-
-  drawShout({ x, y, text, size, color, age, life }) {
-    const { ctx } = this;
-    const t = age / life;
-    const fade = Math.min(1, (1 - t) * 3);
-    const bounce = age < 140 ? (age / 140) * 1.25 : Math.max(1, 1.25 - (age - 140) / 480);
-    ctx.save();
-    ctx.translate(x, y);
-    const wave = Math.min(1, age / 420);
-    if (wave < 1) {
-      ctx.globalAlpha = 1 - wave;
-      ctx.strokeStyle = PALETTE[color].light;
-      ctx.lineWidth = 9 * (1 - wave) + 1;
-      ctx.beginPath();
-      ctx.arc(0, 0, 12 + 52 * wave * size, 0, Math.PI * 2);
-      ctx.stroke();
+  drawSlots(count) {
+    const { stage, u } = this;
+    const frame = (key, w, h, paint) => stage.picture(`${key}|${w.toFixed(1)}`, w + 8 * u, h + 8 * u, paint);
+    for (let i = VIP_SLOT; i < Math.max(count, SLOT_COLUMNS); i++) {
+      const { x, y, w, h } = this.slotCenter(i, count);
+      const kind = i === VIP_SLOT ? 'vip' : i >= count ? 'spare' : 'open';
+      const entry = frame(kind, w, h, (ctx) => (kind === 'vip' ? paintVip : paintPlus)(ctx, { w, h, u, spare: kind === 'spare', theme: this.theme }));
+      stage.drawPicture('ground', entry, x, y, { turn: -SLOT_TILT });
     }
-    ctx.globalAlpha = fade;
-    ctx.translate(Math.max(56 * size - x, Math.min(this.width - 56 * size - x, 0)), -34 - 26 * t);
-    ctx.scale(bounce * size, bounce * size);
-    paintShoutText(ctx, text);
-    ctx.restore();
   }
 
-  drawBadge(car, pose, kind) {
-    const { ctx } = this;
-    const r = Math.max(8, this.scale * 2.3);
-    const back = (CAR_TYPES[car.type].length * this.scale) / 2 - r * 0.6;
-    ctx.save();
-    ctx.translate(pose.x - Math.cos(pose.heading) * back, pose.y - Math.sin(pose.heading) * back - 2);
-    paintBadge(ctx, kind, car.pair, r);
-    ctx.restore();
+  drawTag(x, y, seats, color, grow = 1) {
+    const { u, stage } = this;
+    const entry = stage.picture(`tag|${color}|${seats}`, 50 * u, 32 * u, (ctx) => paintSeats(ctx, seats, PALETTE[color], u));
+    stage.drawPicture('top', entry, x, y, { scaleX: grow });
   }
 
-  drawIce(car, pose, left) {
-    const { ctx } = this;
-    ctx.save();
-    ctx.translate(pose.x, pose.y);
-    paintIce(ctx, { length: CAR_TYPES[car.type].length * this.scale, width: CAR_TYPES[car.type].width * this.scale, heading: pose.heading, left });
-    ctx.restore();
+  drawBadge(pose, car, kind) {
+    const r = Math.max(8, this.scale * 2.1);
+    const back = CAR_TYPES[car.type].length * this.scale * 0.33;
+    const entry = this.stage.picture(`badge|${kind}|${car.pair}`, r * 2 + 6, r * 2 + 6, (ctx) => paintBadge(ctx, kind, car.pair, r));
+    this.stage.drawPicture('top', entry, pose.x - Math.cos(pose.heading) * back, pose.y - Math.sin(pose.heading) * back * GROUND - ROOF * RISE * this.scale);
   }
 
-  highlightCar(car, time) {
-    const { ctx } = this;
-    const pose = this.lotPose(car);
-    const pad = 3 + Math.sin(time / 160) * 1.5;
-    const spec = CAR_TYPES[car.type];
-    const length = spec.length * this.scale + pad * 2;
-    const width = spec.width * this.scale + pad * 2;
-    ctx.save();
-    ctx.translate(pose.x, pose.y);
-    ctx.rotate(pose.heading);
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 3;
-    roundRect(ctx, -length / 2, -width / 2, length, width, width * 0.28);
-    ctx.stroke();
-    ctx.restore();
+  drawChain(a, b) {
+    const { scale, stage } = this;
+    const z = 5.9 * scale;
+    const heading = groundHeading(b.x - a.x, b.y - a.y);
+    const length = Math.hypot(b.x - a.x, (b.y - a.y) / GROUND);
+    const links = Math.max(3, Math.round(length / (scale * 2.9)));
+    for (let i = 0; i < links; i++) {
+      const t = (i + 0.5) / links;
+      const sag = Math.sin(t * Math.PI) * 0.5 * scale;
+      stage.drawShape('link', mix(a.x, b.x, t), mix(a.y, b.y, t), z - sag, heading, scale * 1.12, scale * (i % 2 ? 0.42 : 1.05), scale * (i % 2 ? 2.4 : 1.1), [1, 0.76, 0.16]);
+    }
+  }
+
+  drawBelt(level, beltTime) {
+    const { belt } = level;
+    const { scale, stage } = this;
+    const { x, y } = this.lotPose({ x: 0, y: belt.y, angle: 0 });
+    const long = belt.reach * 2 + 8;
+    const strip = stage.picture('belt', long * scale, BELT.height * scale * GROUND, (ctx) => {
+      const [w, h] = [long * scale, BELT.height * scale * GROUND];
+      const fill = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
+      [['#6c6f78', 0], ['#8e9199', 0.09], ['#9a9da5', 0.5], ['#8b8e96', 0.93], ['#63656e', 1]].forEach(([color, at]) => fill.addColorStop(at, color));
+      ctx.fillStyle = fill;
+      ctx.fillRect(-w / 2, -h / 2, w, h);
+    });
+    stage.drawPicture('ground', strip, x, y);
+    const rib = stage.picture('rib', 3, BELT.height * scale * GROUND * 0.86, (ctx) => {
+      ctx.fillStyle = 'rgba(66,68,82,.3)';
+      ctx.fillRect(-1.5, -500, 1.4, 1000);
+      ctx.fillStyle = 'rgba(255,255,255,.2)';
+      ctx.fillRect(-0.1, -500, 1.4, 1000);
+    });
+    const step = BELT.pitch / 2;
+    const shift = ((beltTime / 1000) * BELT.speed) % step;
+    for (let at = -belt.reach - 2 + shift; at < belt.reach + 2; at += step) stage.drawPicture('ground', rib, x + at * scale, y);
+    const stretch = (belt.outer - belt.reach) / 19;
+    for (const side of [-1, 1]) {
+      const mouth = x + side * belt.reach * scale;
+      this.shadow(mouth + side * 9 * scale, y + 2.5 * scale, 38 * scale, 30 * scale, 0, 0.5);
+      stage.drawShape('tunnel', mouth, y, 0, side < 0 ? 0 : Math.PI, scale * stretch, scale, scale * 0.92, [1, 1, 1]);
+    }
   }
 
   drawScene(scene) {
-    const { ctx } = this;
+    const { stage, u, theme } = this;
     const { game, time } = scene;
     const { level } = game;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this.background, 0, 0);
-    ctx.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
-
-    this.drawPassengers(scene);
     const count = game.slots.length;
-    for (let i = 0; i < Math.max(count, SLOT_COLUMNS); i++) {
-      const { x, y, w, h } = this.slotCenter(i, count);
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(-SLOT_TILT);
-      paintSlot(ctx, w, h, { spare: i >= count, reserved: i < count && game.status[game.slots[i]] === STATUS.TRANSIT, theme: this.theme });
-      ctx.restore();
-    }
+    const look = (id) => (game.revealed[id] ? game.colors[id] : HIDDEN_COLOR);
 
-    const look = (id) => ({ type: level.cars[id].type, color: game.colors[id], mystery: !game.revealed[id] });
-    const parkedInLot = level.garages.map((garage, i) => ({ y: garage.y, garage, remaining: game.garageRemaining(i) }));
-    level.cars.forEach((car, id) => game.status[id] === STATUS.LOT && parkedInLot.push({ y: car.y, car, id }));
-    parkedInLot.sort((a, b) => a.y - b.y);
-    for (const { garage, remaining, car, id } of parkedInLot) {
-      if (garage) {
-        const entry = this.sprite(`garage|${garage.angle}|${remaining}`, this.scale * 16 + 14, this.scale * 16 + 14, (c) =>
-          paintGarage(c, garage.angle, this.scale, remaining));
-        this.drawSprite(entry, this.originX + garage.x * this.scale, this.originY + garage.y * this.scale);
-        continue;
-      }
-      const pose = this.lotPose(car);
+    this.drawSlots(count);
+    this.drawCrowd(scene.crowd, time);
+    if (level.belt) this.drawBelt(level, scene.beltTime);
+
+    level.garages.forEach((garage, i) => {
+      const pose = this.lotPose(garage);
+      this.shadow(pose.x, pose.y + this.scale, 17 * this.scale, 17 * this.scale, 0, 0.55);
+      stage.drawShape('garage', pose.x, pose.y, 0, pose.heading, this.scale, this.scale, this.scale, [1, 1, 1]);
+      const r = 2.7 * this.scale;
+      const left = game.garageRemaining(i);
+      const entry = stage.picture(`left|${left}`, r * 2 + 6, r * 2 + 6, (ctx) => paintCount(ctx, left, r, '#27304a'));
+      stage.drawPicture('top', entry, pose.x, pose.y - 7 * RISE * this.scale);
+    });
+
+    const poses = new Map();
+    level.cars.forEach((car, id) => {
+      if (game.status[id] !== STATUS.LOT) return;
+      const pose = this.carPose(id, scene.beltTime);
+      if (pose.hidden) return;
+      poses.set(id, pose);
       const nudge = scene.nudges.get(id) ?? 0;
       pose.x += Math.cos(pose.heading) * nudge;
-      pose.y += Math.sin(pose.heading) * nudge;
+      pose.y += Math.sin(pose.heading) * nudge * GROUND;
       // A bus that gets bumped rocks away and back with a shrinking wobble.
-      for (const shove of scene.shoves ?? []) {
+      for (const shove of scene.shoves) {
         if (shove.id !== id || shove.t < shove.delay) continue;
         const t = shove.t - shove.delay;
-        const push = Math.max(3.5, this.scale * 1.8) * Math.exp(-t / 75) * Math.sin(t * 0.05);
+        const push = Math.max(3, this.scale * 1.5) * Math.exp(-t / 75) * Math.sin(t * 0.05);
         pose.x += shove.dx * push;
-        pose.y += shove.dy * push;
+        pose.y += shove.dy * push * GROUND;
       }
-      // Cars that can't drive out yet get a grey arrow, so the ones you can tap stand out.
-      const held = !scene.picking && !game.canMove(id);
-      this.drawCar({ ...look(id), held }, pose, { cached: true });
-      if (game.iceLeft(id)) this.drawIce(car, pose, game.iceLeft(id));
-      if (game.isLocked(id)) this.drawBadge(car, pose, 'lock');
-      else if (car.keyFor !== undefined && game.status[car.keyFor] <= STATUS.LOT) this.drawBadge(car, pose, 'key');
-    }
-    for (const { car, id } of parkedInLot) {
-      const partner = car ? game.partnerOf(id) : -1;
-      if (partner > id) paintChain(ctx, this.lotPose(car), this.lotPose(level.cars[partner]), Math.max(3, this.scale * 0.9));
-    }
-    if (scene.picking) for (const { car } of parkedInLot) if (car) this.highlightCar(car, time);
-    if (scene.hintCar >= 0) this.highlightCar(level.cars[scene.hintCar], time);
-
-    game.slots.forEach((id, i) => {
-      if (id < 0 || game.status[id] !== STATUS.PARKED) return;
-      const pose = this.slotPose(i, game.slots.length);
-      const bounce = scene.settles?.get(id);
-      const grow = bounce ? 1 + bounce.amp * settleSpring(bounce.age / 1000) : 1;
-      if (grow === 1) this.drawCar(look(id), pose, { cached: true, arrow: false });
-      else {
-        // A parked car lands with a small damped squash and rebound, and dips a little as each passenger gets on.
-        ctx.save();
-        ctx.translate(pose.x, pose.y);
-        ctx.scale(grow, 2 - grow);
-        ctx.translate(-pose.x, -pose.y);
-        this.drawCar(look(id), pose, { cached: true, arrow: false });
-        ctx.restore();
+      const called = scene.picking || id === scene.hintCar;
+      const lift = called ? (0.5 + 0.5 * Math.sin(time / 170 + (scene.picking ? id : 0))) : 0;
+      pose.z = lift * 2 * this.scale;
+      const pop = scene.pops?.get(id);
+      this.drawCar(car.type, look(id), pose, { light: 1 + lift * 0.16, grow: pop === undefined ? 1 : 1 + 0.16 * Math.sin(Math.min(1, pop / 260) * Math.PI) });
+      if (!game.revealed[id]) {
+        const s = 5 * this.scale;
+        const mark = stage.picture('lot-question', s * 1.4, s * 1.4, (ctx) => paintQuestion(ctx, s));
+        const back = CAR_TYPES[car.type].length * this.scale * 0.3;
+        stage.drawPicture('top', mark, pose.x - Math.cos(pose.heading) * back, pose.y - Math.sin(pose.heading) * back * GROUND - ROOF * RISE * this.scale);
       }
-      ctx.save();
-      ctx.translate(pose.x + 6, this.slotArea.y + this.slotArea.h + 13);
-      if (grow !== 1) ctx.scale(1 + (grow - 1) * 2.5, 1 + (grow - 1) * 2.5);
-      paintSeatCounter(ctx, game.seatsLeft(id) + (scene.boarding.get(id) ?? 0), game.colors[id], this.slotCenter(i, count).pitch - 3);
-      ctx.restore();
+      const frozen = game.iceLeft(id);
+      if (frozen) {
+        const spec = CAR_TYPES[car.type];
+        stage.drawShape('ice', pose.x, pose.y, pose.z, pose.heading, (spec.length + 0.9) * this.scale, (spec.width + 0.7) * this.scale, 6 * this.scale, [0.62, 0.86, 1], { alpha: 0.55 });
+        const r = Math.max(8.5, this.scale * 2.4);
+        const entry = stage.picture(`ice|${frozen}`, r * 2 + 6, r * 2 + 6, (ctx) => paintCount(ctx, frozen, r, '#1f7fd1'));
+        stage.drawPicture('top', entry, pose.x, pose.y - 6 * RISE * this.scale);
+      }
+      if (game.isLocked(id)) this.drawBadge(pose, car, 'lock');
+      else if (car.keyFor !== undefined && game.status[car.keyFor] <= STATUS.LOT) this.drawBadge(pose, car, 'key');
     });
-    for (const p of scene.puffs) if (!p.above) this.drawPuff(p);
-    for (const { id, slot, pose } of scene.leaving) {
-      this.drawCar(look(id), pose, { arrow: false });
+    for (const [id, pose] of poses) {
+      const partner = game.partnerOf(id);
+      if (partner > id && poses.has(partner)) this.drawChain(pose, poses.get(partner));
+    }
+
+    const bounceOf = (id) => scene.settles.get(id) ?? null;
+    const parkedAt = (id, slot) => {
+      const pose = this.slotPose(slot, count);
+      const bounce = bounceOf(id);
+      const grow = bounce ? 1 + bounce.amp * Math.exp(-bounce.age / 95) : 1;
+      return { pose, grow };
+    };
+    const tagY = this.slotLine.y + 53 * u;
+    [[game.vip, VIP_SLOT], ...game.slots.map((id, i) => [id, i])].forEach(([id, slot]) => {
+      if (id < 0 || game.status[id] !== STATUS.PARKED) return;
+      const { pose, grow } = parkedAt(id, slot);
+      this.drawCar(level.cars[id].type, look(id), pose, { arrow: false, grow });
+      this.drawTag(pose.x + 7 * u, tagY, game.seatsLeft(id) + (scene.boarding.get(id) ?? 0), game.colors[id], 1 + (grow - 1) * 1.6);
+    });
+    for (const { id, slot, pose, squash = 1, grow = 1 } of scene.leaving) {
       const seats = scene.boarding.get(id) ?? 0;
-      if (!seats) continue;
-      ctx.save();
-      ctx.translate(pose.x + 6, this.slotArea.y + this.slotArea.h + 13);
-      paintSeatCounter(ctx, seats, game.colors[id], this.slotCenter(slot, count).pitch - 3);
-      ctx.restore();
+      const bounce = seats ? parkedAt(id, slot).grow : grow;
+      this.drawCar(level.cars[id].type, look(id), pose, { arrow: false, grow: bounce, squash });
+      if (seats) this.drawTag(pose.x + 7 * u, tagY, seats, game.colors[id], 1 + (bounce - 1) * 1.6);
     }
-    for (const mover of scene.movers) {
-      const { x, y, heading } = mover.pose;
-      const lean = (mover.lean ?? 0) * 3;
-      const stretch = mover.stretch ?? 0;
-      ctx.save();
-      // Swing out in turns (sideways shift) and stretch on launch / squat on braking along the body.
-      ctx.translate(x - Math.sin(heading) * lean, y + Math.cos(heading) * lean);
-      ctx.rotate(heading);
-      ctx.scale(1 + stretch, 1 - stretch * 0.6);
-      ctx.rotate(-heading);
-      ctx.translate(-x, -y);
-      this.drawCar(look(mover.id), mover.pose);
-      ctx.restore();
-      if (!mover.airlift) continue;
-      ctx.save();
-      ctx.translate(mover.pose.x, mover.pose.y - 14);
-      paintHelicopter(ctx, time);
-      ctx.restore();
+    for (const mover of scene.movers) this.drawCar(level.cars[mover.id].type, look(mover.id), mover.pose, { arrow: mover.arrow !== false, tilt: mover.tilt ?? 0 });
+
+    for (const w of scene.walkers) if (w.t > 0) this.drawPerson(w.color, w.x, w.y, { z: w.z, size: w.size, heading: w.heading, tilt: 0.12, shadow: w.z < 4 * u });
+
+    for (const p of scene.puffs) {
+      const size = p.r * (p.age < 50 ? 0.55 + (0.45 * p.age) / 50 : 1 - ((p.age - 50) / (p.life - 50)) ** 1.4);
+      if (size > 0.2) stage.drawShape('cloud', p.x, p.y, p.z, p.turn, size, size, size, p.shade ? [0.86, 0.87, 0.9] : [1.06, 1.06, 1.08]);
     }
-    for (const w of scene.walkers) this.drawPerson(w.color, w.x, w.y, Math.floor(time / 60 + w.seed) % 4, w);
-    for (const p of scene.puffs) if (p.above) this.drawPuff(p);
     for (const c of scene.confetti) {
-      ctx.save();
-      ctx.translate(c.x, c.y);
-      ctx.rotate(c.spin);
-      ctx.scale(c.size, c.size * Math.cos(c.spin * 1.7));
-      ctx.fillStyle = PALETTE[c.color].top;
-      ctx.fillRect(-4, -2.5, 8, 5);
-      ctx.restore();
+      const entry = stage.picture(`flake|${c.color}`, 9, 5, (ctx) => {
+        ctx.fillStyle = PALETTE[c.color].person;
+        ctx.beginPath();
+        ctx.roundRect(-4, -1.8, 8, 3.6, 1.4);
+        ctx.fill();
+      }, 3);
+      const fade = Math.min(1, c.life / 260);
+      stage.drawPicture('top', entry, c.x, c.y, { scaleX: c.size * fade, scaleY: c.size * fade * (0.25 + 0.75 * Math.abs(Math.cos(c.spin * 1.7))), turn: c.spin });
     }
-    for (const shout of scene.shouts) this.drawShout(shout);
+    for (const r of scene.ripples) {
+      const entry = stage.picture('ripple', 40, 40, (ctx) => {
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 3.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, 17, 0, Math.PI * 2);
+        ctx.stroke();
+      }, 3);
+      const t = r.age / r.life;
+      stage.drawPicture('top', entry, r.x, r.y, { scaleX: (0.12 + 0.5 * Math.sqrt(t)) * u * 1.5, alpha: (1 - t) * 0.9 });
+    }
+    stage.render(LIGHT[theme] ?? LIGHT.light);
   }
 
-  carAt(game, x, y) {
+  carAt(game, x, y, beltTime = 0) {
     let best = -1;
-    let bestDistance = 14;
+    let bestDistance = 12;
+    const lift = ROOF * RISE * this.scale * 0.6;
     game.level.cars.forEach((car, id) => {
       if (game.status[id] !== STATUS.LOT) return;
-      const pose = this.lotPose(car);
+      const pose = this.carPose(id, beltTime);
+      if (pose.hidden || pose.inside) return;
       const dx = x - pose.x;
-      const dy = y - pose.y;
+      const dy = (y - pose.y + lift) / GROUND;
+      const size = this.sizeOf(car.type);
       const along = Math.abs(dx * Math.cos(pose.heading) + dy * Math.sin(pose.heading));
       const across = Math.abs(-dx * Math.sin(pose.heading) + dy * Math.cos(pose.heading));
       const outside = Math.hypot(
-        Math.max(0, along - (CAR_TYPES[car.type].length * this.scale) / 2),
-        Math.max(0, across - (CAR_TYPES[car.type].width * this.scale) / 2),
+        Math.max(0, along - (CAR_TYPES[car.type].length * size.length * this.scale) / 2),
+        Math.max(0, across - (CAR_TYPES[car.type].width * size.width * this.scale) / 2),
       );
       if (outside < bestDistance) {
         bestDistance = outside;

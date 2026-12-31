@@ -1,35 +1,43 @@
-import { BASE_SLOTS, Game, LANES, MAX_SLOTS, STATUS } from './engine.js';
+import { BASE_SLOTS, Game, MAX_SLOTS, STATUS, adoptOldBoard } from './engine.js';
 import { TIERS, generateLevel, tierOf } from './generator.js';
-import { CAR_TYPES, carBox, freeDistance, garageBox } from './geometry.js';
+import { CAR_TYPES, carBox, exitCorridor, freeDistance, garageBox, overlaps } from './geometry.js';
 import { shuffleCarColors } from './bots.js';
 import { createRng } from './rng.js';
 import { carryIntoIcon, decodeProgress, mergeProgress, progressFromSafari, progressLink } from './backup.js';
 import { createScreens, goalList, starText, starsFor } from './screens.js';
 import { preventZoom } from './zoom.js';
-import { ROAD_ROWS, Renderer, SLOT_HEADING, pointOn, smoothPath } from './render.js';
+import { Renderer, SLOT_HEADING, pointOn, smoothPath, unitFor } from './render.js';
+import { Crowd } from './crowd.js';
+import { GROUND } from './gl.js';
 import { celebrate } from './fireworks.js';
 import { setSoundEnabled, sounds, unlockAudio } from './audio.js';
 
 const SAVE_KEY = 'bus-sort-save-v1';
-const BOARD_FORMAT = 4;
-const ROW_TIME = 240;
-const HURRY_ROW_TIME = 120;
-const QUIET_ROWS = 2;
+const BOARD_FORMAT = 5;
+const OLD_BOARD_FORMAT = 4;
 const TOP_SPEED = 3;
 const COMBO_TIME = 5000;
 const FINALE_TIME = 750;
 const STAR_DELAYS = [0.35, 0.6, 0.85];
 const JOURNEY = 10;
-const DRIVE_SPEED = 1.2;
-const LAUNCH_TIME = 110;
-const BRAKE_DISTANCE = 64;
-const RUN_SPEED = 0.34;
-const REVERSE_TIME = 260;
-const PAUSE_TIME = 120;
-const EXIT_ACCELERATION = 0.0034;
-const SMOKE_GAP = 7;
-const NOT_ENTERED = -1;
-const LEAD_PASSED = -2;
+
+// The pace of the game. Times are milliseconds; speeds are design units (a screen is 588 wide) per millisecond.
+const ROW_TIME = 247;
+const DRIVE_SPEED = 0.87;
+const LAUNCH_TIME = 90;
+const BRAKE_DISTANCE = 46;
+const LIFT_TIME = 640;
+const RUN_SPEED = 0.5;
+const FILE_GAP = 47;
+const ROW_FILE_GAP = 88;
+const FULL_PAUSE = 170;
+const REVERSE_TIME = 190;
+const TURN_TIME = 120;
+const EXIT_PAUSE = 70;
+const EXIT_ACCELERATION = 0.00067;
+const SMOKE_GAP = 11;
+// A bus on the belt that is tapped just before its way is clear waits this long for it.
+const BELT_PATIENCE = 450;
 
 const FEATURE_TIPS = {
   link: { found: ({ cars }) => cars.some((car) => car.linkedTo !== undefined), text: '連結車：兩台會一起開走，需要 2 個空車格' },
@@ -38,7 +46,7 @@ const FEATURE_TIPS = {
   ice: { found: ({ cars }) => cars.some((car) => car.ice), text: '冰凍車：每開走一台車，數字減 1，歸零才能開' },
   garage: { found: ({ garages }) => garages.length > 0, text: '車庫：門口的車開走，就會再開出下一台' },
   mystery: { found: ({ cars }) => cars.some((car) => car.mystery), text: '神秘車：前方清空後才會露出顏色' },
-  twoRoads: { found: (level) => level.leftCount > 0, text: '左右都有人：左邊全部走完，右邊才會進場' },
+  belt: { found: (level) => Boolean(level.belt), text: '輸送帶：等車轉到前面有空的地方，再點它' },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -133,9 +141,12 @@ function startLevel(number, { restart = false } = {}) {
 }
 
 function resumeSavedBoard() {
-  if (store.format !== BOARD_FORMAT || !store.level || !store.state) return false;
+  if (!store.level || !store.state || ![BOARD_FORMAT, OLD_BOARD_FORMAT].includes(store.format)) return false;
   try {
-    begin(new Game(store.level, store.state));
+    if (store.format === OLD_BOARD_FORMAT) {
+      const { level, state } = adoptOldBoard(store.level, store.state);
+      begin(new Game(level, state));
+    } else begin(new Game(store.level, store.state));
   } catch {
     return false;
   }
@@ -146,15 +157,15 @@ function resumeSavedBoard() {
 function begin(nextGame) {
   game = nextGame;
   game.settleTransit();
-  const fresh = game.head === 0;
+  if (game.head === 0 && game.ring.every((color) => color < 0)) game.fillRing();
   scene = {
-    game, time: 0, ringPhase: 0, entering: new Set(), roadSide: game.fromLeft() ? 'left' : 'right', roadOffset: fresh ? ROAD_ROWS : 0, runningIn: fresh, leadCell: NOT_ENTERED, quietRows: 0,
-    settled: false, nudges: new Map(), bumps: [], movers: [], leaving: [], walkers: [], boarding: new Map(), puffs: [], confetti: [], shouts: [], combo: 0, lastFull: -Infinity,
-    picking: false, hintCar: -1, finished: false, settles: new Map(), shoves: [],
+    game, time: 0, beltTime: 0, ringPhase: 0, settled: false, nudges: new Map(), bumps: [], movers: [], leaving: [], walkers: [], boarding: new Map(),
+    puffs: [], confetti: [], ripples: [], combo: 0, lastFull: -Infinity, picking: false, hintCar: -1, waitingOnBelt: null, finished: false, settles: new Map(), shoves: [],
   };
   setPicking(false);
   closeDialog();
   layout();
+  scene.crowd = new Crowd(game, renderer);
   updateHud();
   replay($('title'), 'arrive');
   introduce();
@@ -180,12 +191,10 @@ function introduce() {
 function showTip(text) {
   $('tip').textContent = text;
   $('tip').hidden = false;
-  if (game) layout();
 }
 
 const sideways = matchMedia('(orientation: landscape) and (max-height: 520px) and (pointer: coarse)');
 const WIDE_ASPECT = 0.95;
-const WIDE_SIZE = [820, 600];
 const between = (low, value, high) => Math.min(high, Math.max(low, value));
 
 // Phones keep one unit per pixel. Bigger windows enlarge everything together, and wide ones put the car park beside the road.
@@ -193,27 +202,29 @@ function measureScreen() {
   const width = innerWidth;
   const height = document.body.clientHeight;
   const wide = width > 560 && width / height >= WIDE_ASPECT;
-  const zoom = wide ? between(0.5, Math.min(width / WIDE_SIZE[0], height / WIDE_SIZE[1]), 4) : Math.max(1, Math.min(width / 480, height / 800));
-  const split = wide ? (width - between(400 * zoom, width - height, 560 * zoom)) / zoom : 0;
+  const column = between(300, Math.min(width * 0.46, height * 0.8), 900);
+  const zoom = wide ? 1 : Math.max(1, Math.min(width / 480, height / 800));
+  const split = wide ? width - column : 0;
   const root = document.documentElement;
   root.classList.toggle('wide', wide);
   root.classList.toggle('roomy', wide || zoom > 1);
   root.style.setProperty('--zoom', zoom);
+  root.style.setProperty('--u', `${unitFor(width / zoom, height / zoom, split / zoom) * zoom}px`);
   const enlarge = (name, designWidth, designHeight) =>
     root.style.setProperty(name, wide ? between(0.5, Math.min(width / designWidth, height / designHeight), 3) : zoom);
   enlarge('--home-zoom', 860, 520);
   enlarge('--levels-zoom', 780, 610);
   enlarge('--card-zoom', 480, 700);
   enlarge('--win-zoom', 480, 820);
-  root.style.setProperty('--column', `${width / zoom - split}px`);
-  root.style.setProperty('--split', `${split * zoom}px`);
-  return { width: width / zoom, height: height / zoom, zoom, split };
+  root.style.setProperty('--column', `${width - split}px`);
+  root.style.setProperty('--split', `${split}px`);
+  return { width: width / zoom, height: height / zoom, zoom, split: split / zoom };
 }
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const SETTLE_TIME = 600;
+const SETTLE_TIME = 420;
 const SHOVE_TIME = 280;
 
-// A short damped bounce on a parked bus: a full one when it lands, a small one per passenger boarding.
+// A parked bus swells a little as it lands and with every passenger who gets on.
 function settle(id, amp) {
   if (calmMotion.matches) return;
   const now = scene.settles.get(id);
@@ -232,37 +243,18 @@ function layout() {
   fillScreen();
   view = measureScreen();
   if (!game || sideways.matches) return;
-  const tip = $('tip');
-  const { zoom } = view;
-  const top = $('hud').getBoundingClientRect().bottom / zoom + 6;
-  const underTip = !tip.hidden && !view.split;
-  const bottom = (underTip ? tip : $('tools')).getBoundingClientRect().top / zoom - (underTip ? 4 : 0);
-  renderer.layout({ ...view, top, bottom }, game.level);
-  $('count').style.transform = `translate(${renderer.ring.cx * zoom}px, ${renderer.ring.cy * zoom}px) translate(-50%, -50%) scale(${zoom})`;
+  renderer.layout({ ...view, bottom: $('tools').getBoundingClientRect().top / view.zoom }, game.level);
   wake();
 }
 
 function updateHud() {
   $('level').textContent = `第 ${game.level.number} 關`;
-  const tier = $('tier');
-  tier.textContent = TIERS[game.level.tier];
-  tier.dataset.tier = game.level.tier;
   showWaiting();
-  showLiveStars();
+  $('slots-left').textContent = MAX_SLOTS - game.slots.length;
   $('add-slot').setAttribute('aria-disabled', game.slots.length >= MAX_SLOTS);
 }
 
-function showLiveStars() {
-  const stars = starsFor(store.boosters);
-  $('live-stars').textContent = starText(stars);
-  $('live-stars').setAttribute('aria-label', `目前可拿 ${stars} 顆星`);
-}
-
-function showWaiting() {
-  const left = game.waiting();
-  $('left').textContent = left;
-  $('progress').style.transform = `scaleX(${1 - left / game.level.queue.length})`;
-}
+const showWaiting = () => ($('stage').dataset.waiting = game.waiting());
 
 function replay(element, name) {
   element.classList.remove(name);
@@ -278,20 +270,15 @@ function toast(text) {
   toastTimer = setTimeout(() => $('toast').classList.remove('show'), 2000);
 }
 
-function showSpeed() {
-  const button = $('speed');
-  button.textContent = `x${store.speed}`;
-  button.dataset.speed = store.speed;
-  button.setAttribute('aria-label', `速度 ${store.speed} 倍`);
-}
-
 function applyTheme() {
   document.documentElement.dataset.theme = renderer.theme = store.theme;
-  document.querySelector('meta[name="theme-color"]').content = store.theme === 'dark' ? '#2c5a35' : '#b9dc3f';
-  $('theme').setAttribute('aria-label', store.theme === 'dark' ? '切換成淺色' : '切換成深色');
+  document.querySelector('meta[name="theme-color"]').content = store.theme === 'dark' ? '#46506a' : '#c9d3dd';
 }
 
-function openDialog({ title, body, actions, mood = '', showGoals = false, goals }) {
+function openDialog({ title, body, actions, mood = '', showGoals = false, goals, toggles = [] }) {
+  $('toggles').hidden = !toggles.length;
+  $('toggles').replaceChildren(...toggles.map(toggleButton));
+  $('dialog-close').hidden = mood === 'win';
   $('goals').hidden = !showGoals;
   $('goals').replaceChildren(...goalList(goals));
   $('overlay').dataset.mood = mood;
@@ -312,61 +299,101 @@ function openDialog({ title, body, actions, mood = '', showGoals = false, goals 
   $('overlay').hidden = false;
 }
 
+function toggleButton({ label, icon, on, run }) {
+  const button = document.createElement('button');
+  const draw = () => {
+    button.innerHTML = icon();
+    button.classList.toggle('off', !on());
+    button.setAttribute('aria-label', label());
+  };
+  button.onclick = () => {
+    run();
+    draw();
+  };
+  draw();
+  return button;
+}
+
 function closeDialog() {
   $('overlay').hidden = true;
 }
 
+// What stands in the way of a bus on the conveyor belt at the spot it has reached.
+function beltObstacles(car, x) {
+  const corridor = exitCorridor({ ...car, x });
+  const cars = game.level.cars.flatMap((other, id) => (!other.belt && game.status[id] === STATUS.LOT && overlaps(corridor, carBox(other)) ? [id] : []));
+  return { cars, clear: !cars.length && !game.level.garages.some((garage) => overlaps(corridor, garageBox(garage))) };
+}
+
+function beltIsClear(car, ahead = 0) {
+  const { x, inside } = renderer.beltPlace(car, scene.beltTime + ahead);
+  return !inside && beltObstacles(car, x).clear;
+}
+
 function tapCar(id) {
+  const car = game.level.cars[id];
   const airlift = scene.picking;
+  if (car.belt && !airlift && game.hasFreeSlot() && !beltIsClear(car)) {
+    for (let ahead = 50; ahead <= BELT_PATIENCE && !game.isBlocked(id); ahead += 50) {
+      if (!beltIsClear(car, ahead)) continue;
+      scene.waitingOnBelt = { id, until: scene.beltTime + BELT_PATIENCE + 100 };
+      return;
+    }
+    if (!game.isBlocked(id)) toast('前面擋住了，等它轉到空的地方再點');
+    return refuse(id, 'blocked');
+  }
+  sendCar(id, airlift);
+}
+
+function sendCar(id, airlift) {
+  const from = renderer.carPose(id, scene.beltTime);
   const result = game.dispatch(id, { airlift });
   if (!result.ok) return refuse(id, result.reason);
-  if (airlift) {
-    store.boosters += 1;
-    showLiveStars();
-  }
+  if (airlift) store.boosters += 1;
   setPicking(false);
   scene.hintCar = -1;
   scene.settled = false;
+  $('tip').hidden = true;
   if (scene.introduced) store.seen[scene.introduced] = true;
-  sendOff(id, result.slot, airlift);
+  sendOff(id, result.slot, airlift, from);
   if (result.follower) sendOff(result.follower.id, result.follower.slot, false);
   (airlift ? sounds.tool : sounds.drive)();
   save();
   wake();
 }
 
-function sendOff(id, slot, airlift) {
-  const from = renderer.lotPose(game.level.cars[id]);
+function sendOff(id, slot, airlift, from = renderer.carPose(id, scene.beltTime)) {
   scene.nudges.delete(id);
   scene.bumps = scene.bumps.filter((b) => b.id !== id);
-  const mover = { id, airlift, slot, from, slotCount: 0, travelled: 0, age: 0, smoked: 0, pose: { ...from } };
+  const mover = { id, airlift, slot, from: { ...from }, slotCount: 0, travelled: 0, age: 0, smoked: 0, pose: { ...from } };
   planRoute(mover);
   scene.movers.push(mover);
-  if (!airlift) for (let i = 0; i < 6; i++) puff(from.x, from.y, { spread: 9, size: 6, life: 420 });
 }
 
 const REFUSALS = {
   full: '車格滿了，先載完人或加車格',
+  vip: 'VIP 車格有車了，等它載完',
   pair: '連結車要一起停，需要 2 個空車格',
   linked: '連在一起的另一台車還出不去',
 };
 
 function refuse(id, reason) {
-  if (reason === 'full' || reason === 'pair') return toast(REFUSALS[reason]);
+  if (reason === 'full' || reason === 'pair' || reason === 'vip') return toast(REFUSALS[reason]);
   if (reason === 'linked') toast(REFUSALS.linked);
   if (reason === 'frozen') toast(`還凍著，再開走 ${game.iceLeft(id)} 台車才會融化`);
   if (reason === 'locked') {
     toast('這台車上鎖了，先開走帶鑰匙的車');
   }
   const car = game.level.cars[id];
-  const obstacles = game.level.cars.filter((_, other) => other !== id && game.status[other] === STATUS.LOT).map((c) => carBox(c));
-  obstacles.push(...game.level.garages.map((g) => garageBox(g)));
-  const gap = reason !== 'blocked' ? 1 : freeDistance(car, obstacles);
+  const here = car.belt ? { ...car, x: renderer.beltPlace(car, scene.beltTime).x } : car;
+  const others = game.level.cars.flatMap((other, i) => (i !== id && !other.belt && game.status[i] === STATUS.LOT ? [carBox(other)] : []));
+  others.push(...game.level.garages.map((g) => garageBox(g)));
+  const gap = reason !== 'blocked' ? 1 : freeDistance(here, others);
   scene.bumps = scene.bumps.filter((b) => b.id !== id);
-  const reach = Math.max(3, gap * renderer.scale);
+  const reach = Math.max(3, Math.min(gap, 60) * renderer.scale);
   scene.bumps.push({ id, reach, t: 0 });
   if (reason === 'blocked' && !calmMotion.matches) {
-    const hit = firstBlocker(id);
+    const hit = firstBlocker(here, car.belt ? beltObstacles(car, here.x).cars : car.blockers);
     if (hit >= 0) {
       const heading = (car.angle * Math.PI) / 180;
       scene.shoves = scene.shoves.filter((s) => s.id !== hit);
@@ -378,12 +405,11 @@ function refuse(id, reason) {
 }
 
 // The parked bus that a blocked bus bumps into: the nearest one ahead of it.
-function firstBlocker(id) {
-  const car = game.level.cars[id];
+function firstBlocker(car, blockers) {
   const heading = (car.angle * Math.PI) / 180;
   let best = -1;
   let bestAhead = Infinity;
-  for (const other of car.blockers) {
+  for (const other of blockers) {
     if (game.status[other] !== STATUS.LOT) continue;
     const o = game.level.cars[other];
     const ahead = (o.x - car.x) * Math.cos(heading) + (o.y - car.y) * Math.sin(heading);
@@ -398,7 +424,7 @@ function firstBlocker(id) {
 function setPicking(on) {
   scene.picking = on;
   $('airlift').classList.toggle('active', on);
-  if (on) toast('選一台車，直接吊到車格');
+  if (on) toast('選一台車，直接送進 VIP 車格');
 }
 
 const tools = {
@@ -408,7 +434,7 @@ const tools = {
   },
   airlift() {
     if (scene.picking) return setPicking(false);
-    if (!game.hasFreeSlot()) return toast('車格滿了，先加車格');
+    if (game.vip >= 0) return toast(REFUSALS.vip);
     if (!game.status.includes(STATUS.LOT)) return toast('停車場沒有車了');
     setPicking(true);
     wake();
@@ -421,6 +447,7 @@ const tools = {
   },
   sort() {
     if (!game.sortPassengers()) return toast('先開一台車到車格');
+    scene.crowd.gather();
     finishTool();
   },
 };
@@ -436,167 +463,190 @@ function finishTool() {
   wake();
 }
 
-function puff(x, y, { spread = 4, size = 4, life = 460, rise = 0, above = false } = {}) {
+function puff(x, y, { z = 0, spread = 0, size = 4, life = 350, rise = 0, drift = 0 } = {}) {
+  const angle = Math.random() * Math.PI * 2;
+  const away = Math.sqrt(Math.random()) * spread;
   scene.puffs.push({
-    x: x + (Math.random() - 0.5) * spread * 2, y: y + (Math.random() - 0.5) * spread * 2,
-    r: size * (0.65 + Math.random() * 0.6), rise, above, age: 0, life: life * (0.8 + Math.random() * 0.4),
+    x: x + Math.cos(angle) * away, y: y + Math.sin(angle) * away * GROUND, z: z + Math.random() * spread * 0.5,
+    vx: Math.cos(angle) * drift, vy: Math.sin(angle) * drift, r: size * (0.7 + Math.random() * 0.6), turn: angle, rise, age: 0, life: life * (0.75 + Math.random() * 0.5), shade: Math.random() < 0.35,
   });
 }
 
+// Two dotted tracks of dust, one behind each rear wheel.
 function trailSmoke(vehicle, distance) {
+  const { u } = renderer;
   const { x, y, heading, scale } = vehicle.pose;
-  const back = (CAR_TYPES[game.level.cars[vehicle.id].type].length * scale) / 2;
-  for (vehicle.smoked += distance; vehicle.smoked > SMOKE_GAP; vehicle.smoked -= SMOKE_GAP) {
-    puff(x - Math.cos(heading) * back, y - Math.sin(heading) * back);
+  const back = CAR_TYPES[game.level.cars[vehicle.id].type].length * scale * 0.42;
+  for (vehicle.smoked += distance; vehicle.smoked > SMOKE_GAP * u; vehicle.smoked -= SMOKE_GAP * u) {
+    for (const side of [-1, 1]) {
+      const across = side * scale * 2.5;
+      puff(x - Math.cos(heading) * back - Math.sin(heading) * across, y + (-Math.sin(heading) * back + Math.cos(heading) * across) * GROUND, { z: 1.5 * u, spread: 2 * u, size: 4 * u });
+    }
   }
 }
 
 function planRoute(mover) {
   mover.slotCount = game.slots.length;
-  const target = renderer.slotPose(mover.slot, mover.slotCount);
-  const corners = mover.airlift ? [mover.from, target] : renderer.driveRoute(mover.from, mover.slot, mover.slotCount);
-  const { path, length } = smoothPath(corners);
-  const approach = renderer.approach(target);
+  mover.target = renderer.slotPose(mover.slot, mover.slotCount);
+  if (mover.airlift) return;
+  const { path, length } = smoothPath(renderer.driveRoute(mover.from, mover.slot, mover.slotCount), 17 * renderer.u);
   mover.path = path;
   mover.total = length;
-  mover.lastLeg = mover.airlift ? 0 : Math.hypot(approach.x - target.x, approach.y - target.y);
 }
 
+const easeInOut = (t) => t * t * (3 - 2 * t);
+const turnTo = (from, to, share) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * share;
+
 function advanceMover(mover, dt) {
+  const { u } = renderer;
   if (mover.slotCount !== game.slots.length) planRoute(mover);
   mover.age += dt;
-  const occupied = scene.leaving.some((other) => other.slot === mover.slot && other.t < REVERSE_TIME);
-  const limit = occupied ? Math.max(mover.travelled, mover.total - mover.lastLeg - 60) : mover.total;
-  // Pull away hard, cruise, then brake into the slot.
-  const launch = Math.min(1, 0.55 + (0.45 * mover.age) / LAUNCH_TIME);
-  const brake = Math.max(0.28, Math.min(1, (mover.total - mover.travelled) / BRAKE_DISTANCE) ** 0.7);
-  const speed = mover.airlift ? 0.6 : DRIVE_SPEED * launch * brake;
+  const { pose, from, target } = mover;
+  if (mover.airlift) {
+    // The VIP pick is lifted off, carried over in an arc and set down.
+    const t = Math.min(1, mover.age / LIFT_TIME);
+    const ease = easeInOut(t);
+    pose.x = from.x + (target.x - from.x) * ease;
+    pose.y = from.y + (target.y - from.y) * ease;
+    pose.z = Math.sin(t * Math.PI) * 120 * u;
+    pose.scale = from.scale + (target.scale - from.scale) * ease;
+    pose.heading = turnTo(from.heading, SLOT_HEADING, ease);
+    if (t < 1) return false;
+    for (let i = 0; i < 10; i++) puff(pose.x, pose.y, { spread: 26 * u, size: 7 * u, drift: 0.03 * u });
+    return true;
+  }
+  const occupied = scene.leaving.some((other) => other.slot === mover.slot && other.t < FULL_PAUSE + REVERSE_TIME);
+  const limit = occupied ? Math.max(mover.travelled, mover.total - 150 * u) : mover.total;
+  const launch = Math.min(1, 0.45 + (0.55 * mover.age) / LAUNCH_TIME);
+  const brake = Math.max(0.3, Math.min(1, (mover.total - mover.travelled) / (BRAKE_DISTANCE * u)) ** 0.6);
   const before = mover.travelled;
-  mover.travelled = Math.min(limit, before + dt * speed);
+  mover.travelled = Math.min(limit, before + dt * DRIVE_SPEED * u * launch * brake);
   const { x, y, heading } = pointOn(mover.path, mover.travelled);
-  const wanted = mover.airlift ? SLOT_HEADING : heading;
-  const turn = Math.atan2(Math.sin(wanted - mover.pose.heading), Math.cos(wanted - mover.pose.heading));
-  mover.pose.heading += turn * Math.min(1, dt / (mover.airlift ? 140 : 30));
-  // The body swings out a little in a turn and squats back when it brakes.
-  const swing = mover.airlift || calmMotion.matches ? 0 : Math.max(-1, Math.min(1, turn * 1.6));
-  mover.lean = (mover.lean ?? 0) + (swing - (mover.lean ?? 0)) * Math.min(1, dt / 70);
-  mover.stretch = mover.airlift || calmMotion.matches ? 0 : Math.max(0, 1 - mover.age / 160) * 0.07 - (1 - brake) * 0.05;
   const progress = mover.travelled / mover.total;
-  const endScale = renderer.slotPose(mover.slot, game.slots.length).scale;
-  mover.pose.scale = mover.from.scale + (endScale - mover.from.scale) * progress;
-  mover.pose.x = x;
-  mover.pose.y = y;
-  if (!mover.airlift) trailSmoke(mover, mover.travelled - before);
+  pose.heading = turnTo(pose.heading, heading, Math.min(1, dt / 26));
+  pose.scale = from.scale + (target.scale - from.scale) * progress;
+  pose.x = x;
+  pose.y = y;
+  trailSmoke(mover, mover.travelled - before);
   return progress >= 1;
 }
 
-function burstConfetti(x, y, count, { reach = 1, rise = 0.05, size = 0.5 } = {}) {
+function burstConfetti(x, y, count, { reach = 1, rise = 0.05, size = 1 } = {}) {
+  const { u } = renderer;
   for (let i = 0; i < count; i++) {
     const angle = Math.random() * Math.PI * 2;
-    const speed = (0.03 + Math.random() * 0.13) * reach;
+    const speed = (0.03 + Math.random() * 0.17) * reach * u * 1.5;
     scene.confetti.push({
-      x, y, size, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - rise, spin: Math.random() * 6,
-      turn: (Math.random() - 0.5) * 0.02, color: i % 8, life: 700 + Math.random() * 400 * reach,
+      x: x + (Math.random() - 0.5) * 30 * u, y: y + (Math.random() - 0.5) * 24 * u, size: size * u * (0.8 + Math.random() * 0.6), vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - rise * u, spin: Math.random() * 6,
+      turn: (Math.random() - 0.5) * 0.02, color: i % 8, life: 480 + Math.random() * 380 * reach,
     });
   }
 }
 
-function celebrateFullCar({ id, pose }) {
-  const front = (CAR_TYPES.l.length * pose.scale) / 2;
-  const x = pose.x + Math.cos(pose.heading) * front * 0.7;
-  const y = pose.y + Math.sin(pose.heading) * front * 0.7;
-  for (let i = 0; i < 9; i++) puff(x, y, { spread: 11, size: 11, life: 560, rise: 0.035, above: true });
+function celebrateFullCar({ pose }) {
+  const { u } = renderer;
+  const x = pose.x - 6 * u;
+  const y = pose.y - 34 * u;
+  for (let i = 0; i < 17; i++) puff(x, y, { z: 8 * u, spread: 21 * u, size: 12.5 * u, life: 420, rise: 0.05 * u, drift: 0.035 * u });
   scene.combo = scene.time - scene.lastFull < COMBO_TIME ? scene.combo + 1 : 1;
   scene.lastFull = scene.time;
   store.bestCombo = Math.max(store.bestCombo, scene.combo);
-  const heat = Math.min(scene.combo - 1, 4);
-  burstConfetti(x, y, 30 + heat * 12, { reach: 1 + heat * 0.2 });
-  scene.shouts.push({
-    x: pose.x, y: pose.y, text: scene.combo > 1 ? `連發 x${scene.combo}` : '滿載！', size: 1 + heat * 0.12, color: game.colors[id], age: 0, life: 1100,
-  });
+  burstConfetti(x, y - 16 * u, 52, { rise: 0.035 });
   sounds.full(scene.combo);
-  replay($('count'), 'cheer');
 }
 
-const easeInOut = (t) => t * t * (3 - 2 * t);
-
+// A full bus waits a moment in its smoke, backs out, swings round and rolls away to the right, slowly at first.
 function advanceLeaving(car, dt) {
+  const { u } = renderer;
   const slot = renderer.slotPose(car.slot, game.slots.length);
+  const { pose } = car;
   if (scene.boarding.get(car.id)) {
-    Object.assign(car.pose, slot);
+    Object.assign(pose, slot);
     return false;
   }
   if (car.t === 0) celebrateFullCar(car);
   car.t += dt;
-  const corner = renderer.approach(slot);
-  const rest = { x: corner.x - CAR_TYPES.l.length * slot.scale * 0.3, y: corner.y };
-  const t = easeInOut(Math.min(1, car.t / REVERSE_TIME));
-  const before = car.pose.x;
-  car.pose.x = (1 - t) ** 2 * slot.x + 2 * t * (1 - t) * corner.x + t * t * rest.x;
-  car.pose.y = (1 - t) ** 2 * slot.y + 2 * t * (1 - t) * corner.y + t * t * rest.y;
-  car.pose.heading = SLOT_HEADING * (1 - t);
-  const driving = Math.max(0, car.t - REVERSE_TIME - PAUSE_TIME);
-  car.pose.x += 0.5 * EXIT_ACCELERATION * driving * driving;
-  trailSmoke(car, driving ? car.pose.x - before : dt * 0.12);
-  return car.pose.x > renderer.width + 60;
+  const hop = Math.min(1, car.t / FULL_PAUSE);
+  car.squash = 1 + 0.13 * Math.sin(hop * Math.PI);
+  car.grow = 1 + 0.05 * Math.sin(hop * Math.PI);
+  const corner = renderer.approach(slot, renderer.outLane);
+  const back = easeInOut(Math.max(0, Math.min(1, (car.t - FULL_PAUSE) / REVERSE_TIME)));
+  const turn = easeInOut(Math.max(0, Math.min(1, (car.t - FULL_PAUSE - REVERSE_TIME * 0.72) / TURN_TIME)));
+  const driving = Math.max(0, car.t - FULL_PAUSE - REVERSE_TIME * 0.72 - TURN_TIME - EXIT_PAUSE);
+  const before = { x: pose.x, y: pose.y };
+  pose.x = slot.x + (corner.x - slot.x) * back + 0.5 * EXIT_ACCELERATION * u * driving * driving;
+  pose.y = slot.y + (corner.y - slot.y) * back;
+  pose.heading = turnTo(SLOT_HEADING, 0, turn);
+  if (back > 0) trailSmoke(car, Math.hypot(pose.x - before.x, pose.y - before.y));
+  return pose.x > renderer.width + 60 * u;
 }
 
 function turnRing() {
-  const { boarded, entered, left } = game.turnRing();
-  if (entered.length) {
-    const side = left ? 'left' : 'right';
-    if (side !== scene.roadSide) scene.roadOffset = 0;
-    scene.roadSide = side;
-  }
-  scene.entering = new Set(entered);
-  scene.quietRows = boarded.length ? 0 : scene.quietRows + 1;
-  scene.roadOffset += entered.length / LANES;
-  if (scene.runningIn && scene.leadCell === NOT_ENTERED) scene.leadCell = entered[1] ?? NOT_ENTERED;
-  for (const { id, slot, full, color, lane } of boarded) {
-    const route = renderer.boardingRoute(lane, slot, game.slots.length);
-    route.via.x += (Math.random() - 0.5) * 34;
-    route.via.y += (Math.random() - 0.5) * 22;
-    const distance = Math.hypot(route.end.x - route.start.x, route.end.y - route.start.y);
-    const duration = Math.max(300, distance / RUN_SPEED);
-    scene.walkers.push({ id, color, ...route, duration, seed: lane, t: (-lane * ROW_TIME) / LANES / duration, x: route.start.x, y: route.start.y });
+  const { head } = game;
+  const { boarded, entered } = game.turnRing();
+  sendWalkers(boarded);
+  scene.crowd.enter(entered, head);
+}
+
+// Passengers leave their row one after the other, so each row turns into a little file that runs to the bus.
+function sendWalkers(boarded) {
+  const { u } = renderer;
+  const rows = [...new Set(boarded.map(({ row }) => row))];
+  const places = new Map();
+  for (const { id, slot, full, color, cell, lane, row } of boarded) {
+    const person = scene.crowd.leave(cell);
+    const start = person ? { x: person.x, y: person.y } : renderer.ringSpot(row, lane);
+    const route = renderer.boardingRoute(start, slot, game.slots.length);
+    const { path, length: distance } = curveThrough(route);
+    const place = places.get(row) ?? 0;
+    places.set(row, place + 1);
+    const wait = rows.indexOf(row) * ROW_FILE_GAP + place * FILE_GAP;
+    const duration = Math.max(240, distance / (RUN_SPEED * u));
+    scene.walkers.push({ id, color, path, distance, lift: route.lift, duration, t: -wait / duration, x: start.x, y: start.y, z: 0, size: 1, heading: Math.PI / 2, seed: place });
     scene.boarding.set(id, (scene.boarding.get(id) ?? 0) + 1);
     if (full) scene.leaving.push({ id, slot, t: 0, smoked: 0, pose: { ...renderer.slotPose(slot, game.slots.length) } });
   }
-  if (scene.leadCell >= 0 && Math.floor(scene.leadCell / LANES) === game.exitRow) scene.leadCell = LEAD_PASSED;
-  if (scene.runningIn && (boarded.length || !game.canEnter())) {
-    scene.runningIn = false;
-    scene.leadCell = LEAD_PASSED;
+  if (!boarded.length) return;
+  scene.settled = false;
+  showWaiting();
+}
+
+// The bend from the ring through the opening to the bus, measured so that everyone runs at an even speed.
+function curveThrough({ start, via, end }) {
+  const path = [];
+  let length = 0;
+  for (let i = 0; i <= 14; i++) {
+    const t = i / 14;
+    const x = (1 - t) ** 2 * start.x + 2 * t * (1 - t) * via.x + t * t * end.x;
+    const y = (1 - t) ** 2 * start.y + 2 * t * (1 - t) * via.y + t * t * end.y;
+    if (i) length += Math.max(0.01, Math.hypot(x - path[i - 1].x, y - path[i - 1].y));
+    path.push({ x, y, length });
   }
-  if (boarded.length) {
-    scene.settled = false;
-    showWaiting();
-  }
+  return { path, length };
 }
 
 function advanceWalker(walker, dt) {
+  const { u } = renderer;
   walker.t += dt / walker.duration;
   const t = Math.min(1, Math.max(0, walker.t));
-  const { start, via, end } = walker;
-  walker.x = (1 - t) ** 2 * start.x + 2 * t * (1 - t) * via.x + t * t * end.x;
-  walker.y = (1 - t) ** 2 * start.y + 2 * t * (1 - t) * via.y + t * t * end.y - Math.abs(Math.sin(t * Math.PI * 2)) * 5;
-  walker.lean = t > 0 ? Math.max(-0.28, Math.min(0.28, (end.x - start.x) / 200)) : 0;
-  const sinking = Math.max(0, (t - 0.86) / 0.14);
-  walker.size = 1 - 0.35 * sinking;
-  walker.alpha = 1 - 0.75 * sinking;
+  const at = pointOn(walker.path, t * walker.distance);
+  walker.x = at.x;
+  walker.y = at.y;
+  if (t > 0) walker.heading = at.heading;
+  // The last steps are a hop onto the roof, where they drop in.
+  const hop = Math.max(0, (t - 0.74) / 0.26);
+  walker.z = Math.abs(Math.sin(t * Math.PI * 3.5 + walker.seed)) * 3 * u * (1 - hop) + walker.lift * Math.sin(Math.min(1, hop * 1.25) * Math.PI * 0.62);
+  walker.size = 1 - 0.45 * Math.max(0, (hop - 0.7) / 0.3);
   if (walker.t < 1) return true;
   scene.boarding.set(walker.id, scene.boarding.get(walker.id) - 1);
-  settle(walker.id, 0.35);
+  settle(walker.id, 0.1);
   sounds.board(game.filled[walker.id] / game.capacity(walker.id));
   return false;
 }
 
+// The ring turns at one steady pace, whatever happens around it.
 function advanceRing(dt) {
-  const someoneComing = scene.quietRows >= QUIET_ROWS && (game.canBoard() || game.canEnter());
-  const rowTime = scene.runningIn || someoneComing ? HURRY_ROW_TIME : ROW_TIME;
-  const marching = scene.roadOffset;
-  scene.roadOffset = Math.max(0, marching - dt / rowTime);
-  if (scene.runningIn && scene.leadCell === NOT_ENTERED && marching > 0) return;
-  scene.ringPhase += dt / rowTime;
+  scene.ringPhase += dt / ROW_TIME;
   while (scene.ringPhase >= 1) {
     scene.ringPhase -= 1;
     turnRing();
@@ -605,22 +655,33 @@ function advanceRing(dt) {
 
 function update(dt) {
   scene.time += dt;
+  scene.beltTime += dt;
+  const { waitingOnBelt } = scene;
+  if (waitingOnBelt && scene.beltTime > waitingOnBelt.until) scene.waitingOnBelt = null;
+  else if (waitingOnBelt && beltIsClear(game.level.cars[waitingOnBelt.id])) {
+    scene.waitingOnBelt = null;
+    sendCar(waitingOnBelt.id, false);
+  }
   scene.movers = scene.movers.filter((mover) => {
     if (!advanceMover(mover, dt)) return true;
     game.arrive(mover.id);
-    settle(mover.id, 1);
+    settle(mover.id, 0.12);
+    sendWalkers(game.boardAtGate());
     save();
     return false;
   });
   advanceRing(dt);
+  scene.crowd.update(dt, scene.ringPhase);
   scene.walkers = scene.walkers.filter((walker) => advanceWalker(walker, dt));
   scene.leaving = scene.leaving.filter((car) => !advanceLeaving(car, dt));
   scene.puffs = scene.puffs.filter((p) => {
     p.age += dt;
-    p.y -= p.rise * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.z += p.rise * dt;
     return p.age < p.life;
   });
-  scene.shouts = scene.shouts.filter((shout) => (shout.age += dt) < shout.life);
+  scene.ripples = scene.ripples.filter((ripple) => (ripple.age += dt) < ripple.life);
   for (const [id, bounce] of scene.settles) {
     bounce.age += dt;
     if (bounce.age > SETTLE_TIME) scene.settles.delete(id);
@@ -633,7 +694,9 @@ function update(dt) {
     return bump.t < 1;
   });
   scene.confetti = scene.confetti.filter((c) => {
-    c.vy += dt * 0.0006;
+    const drag = 0.996 ** dt;
+    c.vx *= drag;
+    c.vy = c.vy * drag + dt * 0.00016 * renderer.u;
     c.x += c.vx * dt;
     c.y += c.vy * dt;
     c.spin += dt * c.turn;
@@ -660,7 +723,7 @@ function finishLevel() {
   while (store.stars[store.frontier]) store.frontier += 1;
   store.level = store.state = undefined;
   writeStore();
-  for (const x of [0.12, 0.5, 0.88]) burstConfetti(renderer.width * x, renderer.lane, 45, { reach: 2.6, rise: 0.28, size: 1.1 });
+  for (const x of [0.12, 0.5, 0.88]) burstConfetti(renderer.width * x, renderer.slotLine.y, 45, { reach: 2.6, rise: 0.3, size: 1.5 });
   const ending = scene;
   setTimeout(() => scene === ending && showWin({ number, boosters, bestCombo }), FINALE_TIME);
 }
@@ -702,7 +765,7 @@ function showWin({ number, boosters, bestCombo }) {
   celebrate($('fireworks'));
 }
 
-const restart = () => startLevel(game.level.number, { restart: true });
+const restart = () => startLevel(game.level.number, { restart: !game.level.old });
 
 function toggleSound() {
   store.sound = !store.sound;
@@ -767,35 +830,38 @@ function offerLinkedBackup() {
   offerRestore(text);
 }
 
+const ICONS = {
+  sound: (on) => `<path d="M4 9.500h4l5-4.500v14l-5-4.500H4z" fill="#fff" stroke="#fff" stroke-width="1.600" stroke-linejoin="round"/>${on ? '<path d="M16.500 8.500a5 5 0 0 1 0 7M19 6a9 9 0 0 1 0 12" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"/>' : '<path d="m16.500 9.500 5 5m0-5-5 5" stroke="#fff" stroke-width="2.200" stroke-linecap="round"/>'}`,
+  theme: (dark) => (dark ? '<path d="M19.500 14.500A8 8 0 0 1 9.500 4.500a8 8 0 1 0 10 10z" fill="#fff" stroke="#fff" stroke-width="1.500" stroke-linejoin="round"/>' : '<circle cx="12" cy="12" r="4.300" fill="#fff"/><path d="M12 2.800v2M12 19.200v2M2.800 12h2M19.200 12h2M5.500 5.500l1.400 1.400M17.100 17.100l1.400 1.400M5.500 18.500l1.400-1.400M17.100 6.900l1.400-1.400" stroke="#fff" stroke-width="2.200" stroke-linecap="round"/>'),
+};
+const svgIcon = (inner) => `<svg viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
+
 function openMenu() {
-  const label = store.sound ? '關閉音效' : '開啟音效';
+  const stars = starsFor(store.boosters);
   openDialog({
-    title: '選單',
-    body: `第 ${game.level.number} 關・道具已用 ${store.boosters} 次`,
-    showGoals: true,
-    goals: store.boosters,
-    actions: [
-      { label: '繼續玩', primary: true },
-      { label: '重玩這關', run: restart },
-      { label: '選擇關卡', run: screens.openLevels },
-      { label: '回主畫面', run: screens.openHome },
-      {
-        label,
-        run: toggleSound,
-      },
+    mood: 'menu',
+    title: '設定',
+    body: `第 ${game.level.number} 關・${TIERS[game.level.tier]}・還有 ${game.waiting()} 人\n道具用了 ${store.boosters} 次，現在過關拿 ${stars} 顆星`,
+    toggles: [
+      { label: () => (store.sound ? '音效：開' : '音效：關'), icon: () => svgIcon(ICONS.sound(store.sound)), on: () => store.sound, run: toggleSound },
+      { label: () => (store.theme === 'dark' ? '外觀：深色' : '外觀：淺色'), icon: () => svgIcon(ICONS.theme(store.theme === 'dark')), on: () => true, run: toggleTheme },
+      { label: () => `速度 ${store.speed} 倍`, icon: () => `<b>x${store.speed}</b>`, on: () => true, run: nextSpeed },
     ],
+    actions: [{ label: '回主畫面', primary: true, run: screens.openHome }, { label: '選擇關卡', run: screens.openLevels }, { label: '重玩這關', run: restart }],
   });
 }
 
+function nextSpeed() {
+  store.speed = (store.speed % TOP_SPEED) + 1;
+  writeStore();
+}
+
 function isBusy() {
-  return (
-    scene.movers.length || scene.walkers.length || scene.leaving.length || scene.puffs.length || scene.bumps.length || scene.nudges.size || scene.confetti.length || scene.shouts.length || scene.settles.size || scene.shoves.length ||
-    scene.picking || scene.hintCar >= 0 || game.waiting() > 0
-  );
+  return !scene.finished || scene.movers.length || scene.walkers.length || scene.leaving.length || scene.puffs.length || scene.confetti.length || scene.ripples.length;
 }
 
 function wake() {
-  if (running || !scene || !renderer.background || sideways.matches || screens.isOpen()) return;
+  if (running || !scene || !renderer.ready || sideways.matches || screens.isOpen()) return;
   running = true;
   lastFrame = performance.now();
   requestAnimationFrame(frame);
@@ -808,7 +874,8 @@ function frame(now) {
   }
   const dt = Math.min(50, now - lastFrame);
   lastFrame = now;
-  for (let i = 0; i < store.speed; i++) update(Math.max(0, dt));
+  // An open dialog holds the game still.
+  if ($('overlay').hidden || scene.finished) for (let i = 0; i < store.speed; i++) update(Math.max(0, dt));
   renderer.drawScene(scene);
   if (isBusy()) requestAnimationFrame(frame);
   else {
@@ -822,15 +889,19 @@ $('stage').addEventListener('pointerdown', (event) => {
   if (!scene || scene.finished) return;
   if (event.button > 0) return;
   const [x, y] = [event.clientX / view.zoom, event.clientY / view.zoom];
-  const id = renderer.carAt(game, x, y);
+  const id = renderer.carAt(game, x, y, scene.beltTime);
   if (id >= 0) tapCar(id);
   else if (renderer.spareSlotAt(game, x, y)) tools['add-slot']();
-  else if (scene.picking) setPicking(false);
+  else {
+    if (scene.picking) setPicking(false);
+    scene.ripples.push({ x, y, age: 0, life: 480 });
+    wake();
+  }
 });
 $('stage').addEventListener('pointermove', (event) => {
   if (event.pointerType !== 'mouse' || !scene || !view) return;
   const [x, y] = [event.clientX / view.zoom, event.clientY / view.zoom];
-  const clickable = !scene.finished && (renderer.carAt(game, x, y) >= 0 || renderer.spareSlotAt(game, x, y));
+  const clickable = !scene.finished && (renderer.carAt(game, x, y, scene.beltTime) >= 0 || renderer.spareSlotAt(game, x, y));
   $('stage').style.cursor = clickable ? 'pointer' : '';
 });
 for (const [id, run] of Object.entries(tools)) {
@@ -843,16 +914,7 @@ $('menu').addEventListener('click', () => {
   unlockAudio();
   if (!scene.finished) openMenu();
 });
-$('speed').addEventListener('click', () => {
-  unlockAudio();
-  store.speed = (store.speed % TOP_SPEED) + 1;
-  showSpeed();
-  writeStore();
-});
-$('theme').addEventListener('click', () => {
-  unlockAudio();
-  toggleTheme();
-});
+$('dialog-close').addEventListener('click', closeDialog);
 for (const [id, toggle] of [['home-sound', toggleSound], ['home-theme', toggleTheme]]) {
   $(id).addEventListener('click', () => {
     unlockAudio();
@@ -899,7 +961,6 @@ if (store.theme !== 'dark') store.theme = 'light';
 applyTheme();
 setSoundEnabled(store.sound);
 if (![1, 2, TOP_SPEED].includes(store.speed)) store.speed = 1;
-showSpeed();
 if (previewLevel) startLevel(previewLevel);
 else {
   if (!resumeSavedBoard()) startLevel(store.number);

@@ -4,9 +4,34 @@ export const STATUS = { HIDDEN: 0, LOT: 1, TRANSIT: 2, PARKED: 3, GONE: 4 };
 export const BASE_SLOTS = 4;
 export const MAX_SLOTS = 10;
 export const LANES = 4;
-export const RING_ROWS = 30;
-export const ENTRY_ROW = 10;
-export const LEFT_ENTRY_ROW = 16;
+export const RING_ROWS = 26;
+export const ENTRY_ROW = 7;
+export const LEFT_ENTRY_ROW = 19;
+// Passengers step off anywhere along the ring's opening: this many rows either side of its middle.
+export const GATE_ROWS = 2;
+// The VIP bay is slot -1, left of the numbered ones. Only the VIP booster parks there.
+export const VIP_SLOT = -1;
+const OLD_RING_ROWS = 30;
+
+// A board saved while the ring still had 30 rows: whoever no longer fits on it goes back to the front of the queue.
+export function adoptOldBoard(level, state) {
+  const people = [];
+  for (let row = 1; row <= OLD_RING_ROWS; row++) {
+    for (let lane = 0; lane < LANES; lane++) people.push(state.ring[((state.exitRow + row) % OLD_RING_ROWS) * LANES + lane]);
+  }
+  const onRing = people.filter((color) => color >= 0);
+  const ring = Array(RING_ROWS * LANES).fill(-1);
+  onRing.slice(0, ring.length).forEach((color, i) => (ring[i] = color));
+  const back = onRing.slice(ring.length);
+  const shift = back.length - state.head;
+  return {
+    level: { ...level, old: true, masks: level.masks?.map(([from, to]) => [Math.max(back.length, from + shift), to + shift]).filter(([from, to]) => to > from) },
+    state: {
+      ...state, ring, exitRow: RING_ROWS - 1, head: 0, vip: -1, queue: [...back, ...state.queue.slice(state.head)],
+      leftEnd: state.leftEnd > state.head ? state.leftEnd + shift : 0,
+    },
+  };
+}
 
 export class Game {
   constructor(level, saved) {
@@ -28,14 +53,15 @@ export class Game {
     this.ring = Array(RING_ROWS * LANES).fill(-1);
     this.exitRow = 0;
     this.slots = Array(BASE_SLOTS).fill(-1);
+    this.vip = -1;
     this.parked = [];
     this.revealed = level.cars.map((car) => !car.mystery);
     this.revealUnblocked();
   }
 
   snapshot() {
-    const { status, colors, filled, queue, head, leftEnd, masked, ring, exitRow, slots, parked, revealed } = this;
-    return structuredClone({ status, colors, filled, queue, head, leftEnd, masked, ring, exitRow, slots, parked, revealed });
+    const { status, colors, filled, queue, head, leftEnd, masked, ring, exitRow, slots, vip, parked, revealed } = this;
+    return structuredClone({ status, colors, filled, queue, head, leftEnd, masked, ring, exitRow, slots, vip, parked, revealed });
   }
 
   clone() {
@@ -51,6 +77,7 @@ export class Game {
     copy.ring = this.ring.slice();
     copy.exitRow = this.exitRow;
     copy.slots = this.slots.slice();
+    copy.vip = this.vip;
     copy.parked = this.parked.slice();
     copy.revealed = this.revealed.slice();
     return copy;
@@ -64,8 +91,11 @@ export class Game {
     return this.capacity(id) - this.filled[id];
   }
 
+  // A bus on the conveyor belt drives straight up from wherever the belt has carried it, so one clear column is enough.
   isBlocked(id) {
-    return this.level.cars[id].blockers.some((b) => this.status[b] === STATUS.LOT);
+    const car = this.level.cars[id];
+    if (car.belt) return !this.level.belt.columns.some((column) => column.every((b) => this.status[b] !== STATUS.LOT));
+    return car.blockers.some((b) => this.status[b] === STATUS.LOT);
   }
 
   isLocked(id) {
@@ -129,18 +159,19 @@ export class Game {
       if (partner >= 0 && this.isHeld(partner)) return { ok: false, reason: 'linked' };
     }
     const free = this.freeSlots();
-    if (!free) return { ok: false, reason: 'full' };
+    if (airlift ? this.vip >= 0 : !free) return { ok: false, reason: airlift ? 'vip' : 'full' };
     if (partner >= 0 && free < 2) return { ok: false, reason: 'pair' };
-    const slot = this.park(id);
+    const slot = this.park(id, airlift);
     const follower = partner >= 0 ? { id: partner, slot: this.park(partner) } : null;
     const emerged = this.releaseFromGarage(id);
     this.revealUnblocked();
     return { ok: true, slot, follower, emerged };
   }
 
-  park(id) {
-    const slot = this.slots.indexOf(-1);
-    this.slots[slot] = id;
+  park(id, asVip = false) {
+    const slot = asVip ? VIP_SLOT : this.slots.indexOf(-1);
+    if (asVip) this.vip = id;
+    else this.slots[slot] = id;
     this.status[id] = STATUS.TRANSIT;
     this.revealed[id] = true;
     return slot;
@@ -216,19 +247,16 @@ export class Game {
     const full = this.seatsLeft(id) === 0;
     if (full) {
       this.status[id] = STATUS.GONE;
-      this.slots[slot] = -1;
+      if (slot === VIP_SLOT) this.vip = -1;
+      else this.slots[slot] = -1;
       this.parked.splice(this.parked.indexOf(id), 1);
     }
-    return { id, slot, full, color, lane: cell % LANES };
+    return { id, slot, full, color, cell, lane: cell % LANES };
   }
 
   turnRing() {
     this.exitRow = (this.exitRow + 1) % RING_ROWS;
-    const boarded = [];
-    for (let lane = 0; lane < LANES; lane++) {
-      const passenger = this.board(this.exitRow * LANES + lane);
-      if (passenger) boarded.push(passenger);
-    }
+    const boarded = this.boardAtGate();
     const entered = [];
     const left = this.fromLeft();
     const entryRow = (this.exitRow + (left ? LEFT_ENTRY_ROW : ENTRY_ROW)) % RING_ROWS;
@@ -236,6 +264,26 @@ export class Game {
       if (this.enter(entryRow * LANES + lane)) entered.push(entryRow * LANES + lane);
     }
     return { boarded, entered, left };
+  }
+
+  // Everyone standing in the opening whose bus is parked gets off, the furthest along first and each row from its outer side.
+  boardAtGate() {
+    const boarded = [];
+    for (let row = -GATE_ROWS; row <= GATE_ROWS; row++) {
+      const at = (this.exitRow + row + RING_ROWS) % RING_ROWS;
+      for (let lane = LANES - 1; lane >= 0; lane--) {
+        const passenger = this.board(at * LANES + lane);
+        if (passenger) boarded.push({ ...passenger, row });
+      }
+    }
+    return boarded;
+  }
+
+  // A new level opens with its ring already full.
+  fillRing() {
+    for (let row = 1; row <= RING_ROWS; row++) {
+      for (let lane = 0; lane < LANES; lane++) this.enter(((this.exitRow + row) % RING_ROWS) * LANES + lane);
+    }
   }
 
   boardAll() {
@@ -263,7 +311,7 @@ export class Game {
   }
 
   sortPassengers() {
-    const waiting = [...this.parked, ...this.slots.filter((id) => this.status[id] === STATUS.TRANSIT)];
+    const waiting = [...this.parked, ...[this.vip, ...this.slots].filter((id) => id >= 0 && this.status[id] === STATUS.TRANSIT)];
     if (waiting.length === 0) return false;
     const stillLeft = Math.max(0, this.leftEnd - this.head);
     const rest = [...this.ring.filter((color) => color >= 0), ...this.queue.slice(this.head)];
@@ -278,9 +326,7 @@ export class Game {
     this.masked = false;
     this.head = 0;
     this.ring.fill(-1);
-    for (let row = 0; row < RING_ROWS; row++) {
-      for (let lane = 0; lane < LANES; lane++) this.enter(((this.exitRow + 1 + row) % RING_ROWS) * LANES + lane);
-    }
+    this.fillRing();
     this.leftEnd = stillLeft && Math.min(this.queue.length, this.head + stillLeft);
     return true;
   }
