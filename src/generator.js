@@ -4,6 +4,7 @@ import {
 import { Game, LANES } from './engine.js';
 import { playOut } from './bots.js';
 import { createRng, mixSeed } from './rng.js';
+import { OUTLINES, planBelts, planCarousel, planLanes, planLift, planOutline, planStreets, planTrain, trainBoxes, trainPoses } from './lots.js';
 
 export const FEATURE_LEVELS = { belt: 8, mystery: 7, garage: 10, ice: 13, masks: 16, lock: 19, link: 23 };
 export const TIERS = ['簡單', '普通', '困難', '超難'];
@@ -207,32 +208,39 @@ function placeCars(rng, spec, { areas, belt }, garages, count) {
     if (index === 0 && lane !== null) taken.push({ left: lane - CAR_WIDTH / 2 - 1, right: lane + CAR_WIDTH / 2 + 1, top: -999, bottom: 999 });
     // The tunnels stand up tall and would hide the lower part of a bus right behind them.
     if (index === 0 && belt) for (const side of [-1, 1]) taken.push({ left: side < 0 ? -99 : belt.reach - 6, right: side < 0 ? 6 - belt.reach : 99, top: area.bottom - 9, bottom: 999 });
-    if (index === 1) for (const side of [-1, 1]) taken.push({ left: side < 0 ? -99 : belt.reach - 5, right: side < 0 ? 5 - belt.reach : 99, top: -999, bottom: area.top + 1.5 });
+    if (index === 1 && belt) for (const side of [-1, 1]) taken.push({ left: side < 0 ? -99 : belt.reach - 5, right: side < 0 ? 5 - belt.reach : 99, top: -999, bottom: area.top + 1.5 });
     const target = index === areas.length - 1 ? count - cars.length : Math.round(count * area.share);
     const spanX = (area.right - area.left) / 2;
     const spanY = area.home ? area.bottom - area.top : (area.bottom - area.top) / 2;
+    // A block that fills an outline grows from the middle of that outline, wherever it is.
+    const [midX, midY] = area.fill ? [(area.left + area.right) / 2, area.anchor ? area.home : (area.top + area.bottom) / 2] : [0, area.home];
     const seedX = [0, rng.next() * 6 - 3, (rng.next() * 2 - 1) * spanX * 0.7];
+    const seeds = area.fill ? Array.from({ length: 40 }, () => [midX + (rng.next() * 2 - 1) * spanX * 0.8, midY + (rng.next() * 2 - 1) * spanY * 0.8]) : [];
     const placed = [];
     for (let i = 0; i < target; i++) {
-      const type = pickType(rng, spec.typeWeights);
-      const { length } = CAR_TYPES[type];
+      const wanted = pickType(rng, spec.typeWeights);
       let best = null;
+      for (const type of area.fill ? [wanted, ...['m', 's', 'l'].filter((other) => other !== wanted)] : [wanted]) {
+      if (best) break;
+      const { length } = CAR_TYPES[type];
       const consider = (left, top, w, h, upright) => {
         const right = left + w;
         const bottom = top + h;
         if (left < area.left - 0.01 || right > area.right + 0.01 || top < area.top - 0.01 || bottom > area.bottom + 0.01) return;
+        if (area.fits && !area.fits(left, top, right, bottom)) return;
         const x = (left + right) / 2;
         const y = (top + bottom) / 2;
-        const score = ((area.flat ?? 1) * (x / spanX) ** 2 + ((y - area.home) / spanY) ** 2) * (0.72 + 0.56 * rng.next());
+        const score = ((area.flat ?? 1) * ((x - midX) / spanX) ** 2 + ((y - midY) / spanY) ** 2) * (0.72 + 0.56 * rng.next());
         if (best && score >= best.score) return;
         for (const t of taken) if (left < t.right + GAP - 0.01 && right > t.left - GAP + 0.01 && top < t.bottom + ROW_GAP - 0.01 && bottom > t.top - ROW_GAP + 0.01) return;
-        best = { score, x, y, upright, left, right, top, bottom };
+        best = { score, x, y, upright, left, right, top, bottom, type };
       };
       const first = rng.chance(0.5);
       for (const upright of [first, !first]) {
         const [w, h] = upright ? [CAR_WIDTH, length] : [length, CAR_WIDTH];
         const start = area.home > 0 ? area.home : area.home < 0 ? area.home - h : -h / 2;
-        for (const x of seedX) consider(x - w / 2, start, w, h, upright);
+        if (!area.fill) for (const x of seedX) consider(x - w / 2, start, w, h, upright);
+        else if (!placed.length) for (const [x, y] of seeds) consider(x - w / 2, y - h / 2, w, h, upright);
         if (lane !== null && index === 0) {
           consider(lane - CAR_WIDTH / 2 - 1.5 - w, start, w, h, upright);
           consider(lane + CAR_WIDTH / 2 + 1.5, start, w, h, upright);
@@ -252,9 +260,10 @@ function placeCars(rng, spec, { areas, belt }, garages, count) {
           }
         }
       }
+      }
       if (!best) continue;
       taken.push(best);
-      placed.push({ x: round(best.x), y: round(best.y), angle: best.upright ? 90 : 0, type });
+      placed.push({ x: round(best.x), y: round(best.y), angle: best.upright ? 90 : 0, type: best.type });
     }
     cars.push(...placed);
   });
@@ -449,7 +458,127 @@ export function replaySolution(level) {
   return game.isWon();
 }
 
+const KIND_PLANS = {
+  streets: planStreets, lanes: planLanes, carousel: planCarousel, lift: planLift, train: planTrain, belts: planBelts,
+};
+
+// The special car parks. Their vehicles leave one by one here too, so the order in which they do is a way to solve the level.
+function buildKind(spec, rng) {
+  const space = [0, 1, 2].reduce((sum, i) => sum + spec.typeWeights[i] * CAR_TYPES['sml'[i]].length, 0) * (CAR_WIDTH + ROW_GAP * 0.7);
+  const sizeFor = (cars) => cars * space;
+  const plan = OUTLINES[spec.kind] ? planOutline(rng, spec, sizeFor, spec.kind) : KIND_PLANS[spec.kind](rng, spec, sizeFor, spec.option, BELT);
+  const { lot, areas, walls = [], riders = [], streetAhead, deck, lanes } = plan;
+  // One list of ways out for every belt or table that carries buses round.
+  const columns = !plan.columns ? [] : lot.belts ? plan.columns : [plan.columns];
+  const plainSpec = { ...spec, level: spec.level };
+  const items = [];
+  const plainCount = spec.cars - riders.length - (plan.count ?? 0) - (deck ? lot.layers * plan.each : 0);
+  if (areas.length) items.push(...placeCars(rng, plainSpec, { areas, belt: null }, [], plainCount).map((car) => ({ car })));
+  const layers = deck ? Array.from({ length: lot.layers }, (_, layer) => placeCars(rng, spec, { areas: [deck], belt: null }, [], plan.each).map((car) => ({ car: { ...car, layer } }))) : [];
+  if (lanes) for (let i = 0; i < spec.cars; i++) lanes[i % lanes.length].push(pickType(rng, spec.typeWeights));
+  const train = Array.from({ length: plan.count ?? 0 }, () => pickType(rng, spec.typeWeights));
+
+  const headingsOf = (car) => [car, { ...car, angle: (car.angle + 180) % 360 }].flatMap((pose) => {
+    const street = streetAhead?.(pose);
+    const corridor = street ? exitCorridor(pose, street.distance) : exitCorridor(pose);
+    if (pose.layer === undefined && walls.some((wall) => overlaps(corridor, wall))) return [];
+    return [{ pose: street ? { ...pose, street: { along: street.along, at: street.at } } : pose, corridor }];
+  });
+  const prepare = (item) => Object.assign(item, { bounds: carBox(item.car), headings: headingsOf(item.car) });
+  let standing = [...items, ...(layers[0] ?? [])].map(prepare);
+  let layer = 0;
+  const waiting = riders.slice();
+  const order = [];
+  const gone = [];
+  let trainGone = 0;
+  const ahead = (boxes, corridor, skip) => boxes.filter((o) => o !== skip && overlaps(corridor, o.bounds)).length;
+  for (;;) {
+    if (deck && layer + 1 < layers.length && !standing.some((o) => o.car.layer === layer)) standing.push(...layers[++layer].map(prepare));
+    const trainNow = train.length > trainGone ? trainBoxes(lot, train.slice(trainGone)) : [];
+    const open = [];
+    for (const item of standing) {
+      const clear = item.headings.filter(({ corridor }) => !ahead(standing, corridor, item) && !trainNow.some((b) => overlaps(corridor, b)));
+      if (clear.length) open.push({ item, clear });
+    }
+    columns.forEach((ways, line) => {
+      const here = waiting.filter((rider) => (rider.line ?? 0) === line);
+      if (here.length && ways.some((column) => !ahead(standing, column))) open.push(...here.map((rider) => ({ rider })));
+    });
+    if (trainNow.length) open.push(...Array(Math.max(1, Math.round(open.length / 6))).fill({ train: true }));
+    if (lanes) lanes.forEach((lane, i) => lane.length && open.push({ lane: i }));
+    if (!open.length) {
+      if (!standing.length && !waiting.length) break;
+      if (!standing.length) return null;
+      // Nobody can leave: take one out of the way for good.
+      const victim = rng.pick(standing);
+      standing = standing.filter((o) => o !== victim);
+      continue;
+    }
+    const { item, clear, rider, lane } = rng.pick(open);
+    if (rider) {
+      waiting.splice(waiting.indexOf(rider), 1);
+      order.push({ ...rider, type: rng.pick(rider.belt ? ['m', 'm', 'l'] : ['m', 'm', 's']) });
+    } else if (item) {
+      const weight = ({ corridor }) => gone.filter((b) => overlaps(corridor, b)).length;
+      const heading = clear.length === 2 && weight(clear[1]) > weight(clear[0]) ? clear[1] : clear[0];
+      order.push(heading.pose);
+      gone.push(item.bounds);
+      standing = standing.filter((o) => o !== item);
+    } else if (lane !== undefined) {
+      order.push({ type: lanes[lane].shift(), lane, angle: 270 });
+    } else order.push({ type: train[trainGone++], train: true });
+  }
+  if (order.length < spec.cars * 0.8) return null;
+  blockKind(order, lot, columns, streetAhead, train);
+  return { number: spec.level, tier: spec.tier, cars: order, lot, garages: [] };
+}
+
+// Who stands in whose way in a special car park.
+function blockKind(cars, lot, columns, streetAhead, train) {
+  const bounds = cars.map((car) => (car.train || car.belt || car.carousel || car.lane !== undefined ? null : carBox(car)));
+  const inTheWay = (corridor, id) => cars.flatMap((other, i) => (
+    bounds[i] && i !== id && (id === undefined || other.layer === undefined || other.layer === cars[id].layer) && overlaps(corridor, bounds[i]) ? [i] : []));
+  columns.forEach((ways, line) => {
+    const sets = ways.map((column) => inTheWay(column)).sort((a, b) => a.length - b.length);
+    (lot.belts?.[line] ?? lot).columns = sets.filter((set, i) => !sets.slice(0, i).some((other) => other.every((id) => set.includes(id))));
+  });
+  const bodies = train.map((_, k) => trainBoxes(lot, train.slice(k)));
+  if (train.length) {
+    const poses = trainPoses(lot, train);
+    let i = 0;
+    for (const car of cars) if (car.train) Object.assign(car, { x: poses[i].x, y: poses[i].y, angle: poses[i].angle, place: i++ });
+  }
+  if (lot.kind === 'lanes') {
+    const tail = lot.xs.map(() => 0);
+    const seen = lot.xs.map(() => []);
+    cars.forEach((car, id) => {
+      const { length } = CAR_TYPES[car.type];
+      Object.assign(car, { x: lot.xs[car.lane], y: round(tail[car.lane] + length / 2) });
+      tail[car.lane] += length + lot.gap;
+      car.blockers = seen[car.lane].slice();
+      seen[car.lane].push(id);
+    });
+    lot.depth = Math.max(...tail);
+    return;
+  }
+  cars.forEach((car, id) => {
+    if (car.carousel || car.belt) return (car.blockers = (lot.belts?.[car.line] ?? lot).columns[0].slice());
+    if (car.train) return (car.blockers = cars.flatMap((other, i) => (other.train && other.place < car.place ? [i] : [])));
+    const street = streetAhead?.(car);
+    const corridor = exitCorridor(car, street?.distance);
+    car.blockers = inTheWay(corridor, id);
+    // The length the line of buses may still have when this one can pass behind its end.
+    const free = bodies.findIndex((boxes) => !boxes.some((b) => overlaps(corridor, b)));
+    if (train.length && free !== 0) {
+      const last = free < 0 ? train.length : free;
+      const lengths = train.map((type) => CAR_TYPES[type].length + lot.gap);
+      car.behind = round(lengths.slice(last).reduce((a, b) => a + b, 0));
+    }
+  });
+}
+
 function buildLayout(spec, rng, floor = 0.8) {
+  if (spec.kind) return buildKind(spec, rng);
   const lot = planLot(rng, spec);
   const { belt } = lot;
   const garages = placeGarages(rng, spec, lot);
@@ -523,7 +652,8 @@ export function generateLevel(number, spec = levelSpec(number)) {
 }
 
 export function lotBounds(level) {
-  const { belt } = level;
+  const { belt, lot } = level;
+  if (lot) return kindBounds(level);
   const boxes = [...level.cars.filter((c) => !c.belt).map((c) => carBox(c)), ...level.garages.map((g) => garageBox(g))];
   if (belt) boxes.push(box(0, belt.y, 0, belt.outer * 2, BELT.height + 8));
   const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
@@ -536,4 +666,22 @@ export function lotBounds(level) {
     bounds.maxY = Math.max(bounds.maxY, b.y + ey);
   }
   return bounds;
+}
+
+function kindBounds({ lot, cars }) {
+  const spans = [];
+  for (const car of cars) {
+    if (car.carousel || car.belt || (car.train && lot.kind === 'train')) continue;
+    const { hl, hw, ux, uy } = carBox(car);
+    const [w, h] = [hl * Math.abs(ux) + hw * Math.abs(uy), hl * Math.abs(uy) + hw * Math.abs(ux)];
+    spans.push([car.x - w, car.y - h, car.x + w, car.y + h]);
+  }
+  for (const [x, y] of lot.lines?.[0] ?? []) spans.push([x - 3, y - 3, x + 3, y + 3]);
+  for (const [l, t, r, b] of lot.pads ?? []) spans.push([l - 2, t - 2, r + 2, b + 2]);
+  for (const [x, y] of lot.lane ?? []) spans.push([x - 6, y - 2, x + 6, y + 5]);
+  for (const b of lot.belts ?? []) spans.push([-b.outer, b.y - BELT.height / 2 - 4, b.outer, b.y + BELT.height / 2 + 4]);
+  if (lot.radius) spans.push([-lot.radius, -lot.radius, lot.radius, lot.radius]);
+  if (lot.w) spans.push([-lot.w, -lot.h, lot.w, lot.h]);
+  if (lot.kind === 'lanes') spans.push([lot.xs[0] - 7, -3, lot.xs.at(-1) + 7, lot.depth + 2]);
+  return { minX: Math.min(...spans.map((s) => s[0])), minY: Math.min(...spans.map((s) => s[1])), maxX: Math.max(...spans.map((s) => s[2])), maxY: Math.max(...spans.map((s) => s[3])) };
 }

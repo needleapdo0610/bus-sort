@@ -8,7 +8,7 @@ const TIRE = [0.1, 0.1, 0.13];
 const WHITE = [1, 1, 1];
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 
-class Mesh {
+export class Mesh {
   constructor() {
     this.vertices = [];
     this.indices = [];

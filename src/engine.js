@@ -44,6 +44,9 @@ export function isUntouched(level, { status, filled, colors, slots }, boosters =
   );
 }
 
+// A car park has one belt, or a pair of them running opposite ways.
+export const beltOf = (level, car) => level.lot?.belts?.[car.line] ?? level.belt;
+
 export class Game {
   constructor(level, saved) {
     this.level = level;
@@ -67,6 +70,7 @@ export class Game {
     this.vip = -1;
     this.parked = [];
     this.revealed = level.cars.map((car) => !car.mystery);
+    level.cars.forEach((car, id) => car.layer && (this.status[id] = STATUS.HIDDEN));
     this.revealUnblocked();
   }
 
@@ -105,8 +109,31 @@ export class Game {
   // A bus on the conveyor belt drives straight up from wherever the belt has carried it, so one clear column is enough.
   isBlocked(id) {
     const car = this.level.cars[id];
-    if (car.belt) return !this.level.belt.columns.some((column) => column.every((b) => this.status[b] !== STATUS.LOT));
+    if (car.belt) return !beltOf(this.level, car).columns.some((column) => column.every((b) => this.status[b] !== STATUS.LOT));
+    if (car.carousel) return !this.level.lot.columns.some((column) => column.every((b) => this.status[b] !== STATUS.LOT));
+    if (car.behind !== undefined && this.trainLength() > car.behind + 0.01) return true;
     return car.blockers.some((b) => this.status[b] === STATUS.LOT);
+  }
+
+  // The line of buses that rolls round the block gets shorter with every one that leaves.
+  trainLength() {
+    const { cars, lot } = this.level;
+    let sum = 0;
+    for (let id = 0; id < cars.length; id++) if (cars[id].train && this.status[id] === STATUS.LOT) sum += CAR_TYPES[cars[id].type].length + lot.gap;
+    return sum;
+  }
+
+  // An empty platform goes down and brings up the next load.
+  raiseLift() {
+    if (this.level.lot?.kind !== 'lift') return [];
+    const { cars } = this.level;
+    if (cars.some((car, id) => car.layer !== undefined && this.status[id] === STATUS.LOT)) return [];
+    const next = cars.flatMap((car, id) => (this.status[id] === STATUS.HIDDEN ? [car.layer] : []));
+    if (!next.length) return [];
+    const layer = Math.min(...next);
+    const raised = cars.flatMap((car, id) => (car.layer === layer ? [id] : []));
+    raised.forEach((id) => (this.status[id] = STATUS.LOT));
+    return raised;
   }
 
   isLocked(id) {
@@ -175,8 +202,9 @@ export class Game {
     const slot = this.park(id, airlift);
     const follower = partner >= 0 ? { id: partner, slot: this.park(partner) } : null;
     const emerged = this.releaseFromGarage(id);
+    const raised = this.raiseLift();
     this.revealUnblocked();
-    return { ok: true, slot, follower, emerged };
+    return { ok: true, slot, follower, emerged, raised };
   }
 
   park(id, asVip = false) {

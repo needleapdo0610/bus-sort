@@ -1,10 +1,11 @@
 import { PALETTE, paintBadge, paintCount, paintNoted, paintPlus, paintQuestion, paintSeats, paintVip, rgbOf } from './art.js';
 import { paintBackdrop } from './backdrop.js';
-import { ENTRY_ROW, LANES, LEFT_ENTRY_ROW, RING_ROWS, STATUS, VIP_SLOT } from './engine.js';
+import { ENTRY_ROW, beltOf, LANES, LEFT_ENTRY_ROW, RING_ROWS, STATUS, VIP_SLOT } from './engine.js';
 import { BELT, lotBounds } from './generator.js';
 import { CAR_TYPES, OLD_CAR_SIZES } from './geometry.js';
 import { GROUND, RISE, STAND } from './gl.js';
 import { openStage } from './stage.js';
+import { drawLot, paintLot } from './lotart.js';
 
 // Sizes and places are written for a screen 588 wide; `u` is how many points one of those takes on this screen.
 export const DESIGN = { width: 588, height: 1280, tools: 142 };
@@ -230,11 +231,16 @@ export class Renderer {
     return ((beltTime / 1000) * BELT_SPEED * this.u) / this.scale;
   }
 
+  // The round table's rim goes about as fast as a belt.
+  tableTurn(beltTime) {
+    return ((this.beltShift(beltTime) / this.level.lot.seat) * 180) / Math.PI;
+  }
+
   // Where the belt has carried a bus to, in car park units, or null while it is inside a tunnel.
   beltPlace(car, beltTime) {
-    const { belt } = this.level;
+    const belt = beltOf(this.level, car);
     const loop = belt.slots * BELT.pitch;
-    const x = ((((car.slot * BELT.pitch + this.beltShift(beltTime)) % loop) + loop) % loop) - loop / 2;
+    const x = ((((car.slot * BELT.pitch + this.beltShift(beltTime) * (belt.way ?? 1)) % loop) + loop) % loop) - loop / 2;
     return { x, inside: Math.abs(x) > belt.reach - CAR_TYPES.s.width * 0.4, hidden: Math.abs(x) > belt.reach + 9, depth: Math.max(0, Math.min(1, (Math.abs(x) - belt.reach + 0.5) / 7)) };
   }
 
@@ -245,6 +251,12 @@ export class Renderer {
 
   carPose(id, beltTime) {
     const car = this.level.cars[id];
+    if (car.carousel) {
+      const angle = car.seat + this.tableTurn(beltTime);
+      const { seat } = this.level.lot;
+      return this.lotPose({ x: Math.cos((angle * Math.PI) / 180) * seat, y: Math.sin((angle * Math.PI) / 180) * seat, angle });
+    }
+    if (car.layer !== undefined) return { ...this.lotPose(car), z: 2.2 * this.scale };
     return car.belt ? this.beltPose(car, beltTime) : this.lotPose(car);
   }
 
@@ -316,6 +328,7 @@ export class Renderer {
     const ctx = canvas.getContext('2d');
     ctx.scale(ratio, ratio);
     paintBackdrop(ctx, { width, height, u, ring, roads: Object.values(this.roads), yardTop, yardBottom, split, theme });
+    paintLot(ctx, this);
     stage.setBackdrop(canvas);
     this.ready = true;
   }
@@ -415,8 +428,7 @@ export class Renderer {
     }
   }
 
-  drawBelt(level) {
-    const { belt } = level;
+  drawBelt(belt) {
     const { scale, stage } = this;
     const { x, y } = this.lotPose({ x: 0, y: belt.y, angle: 0 });
     const long = belt.reach * 2 + 26;
@@ -451,7 +463,8 @@ export class Renderer {
 
     this.drawSlots(count);
     this.drawCrowd(scene.crowd);
-    if (level.belt) this.drawBelt(level);
+    for (const belt of level.lot?.belts ?? (level.belt ? [level.belt] : [])) this.drawBelt(belt);
+    if (level.lot) drawLot(this, { turn: level.lot.kind === 'carousel' ? this.tableTurn(scene.beltTime) : 0, sunk: scene.sunk ?? 0 });
 
     level.garages.forEach((garage, i) => {
       const pose = this.lotPose(garage);
@@ -483,7 +496,7 @@ export class Renderer {
       const waiting = scene.beltCalls?.includes(id) ?? false;
       const called = scene.picking || waiting || id === scene.hintCar;
       const lift = called ? (0.5 + 0.5 * Math.sin(time / 170 + (scene.picking ? id : 0))) : 0;
-      pose.z = lift * 2 * this.scale;
+      pose.z = (pose.z ?? 0) + lift * 2 * this.scale;
       const pop = scene.pops?.get(id);
       this.drawCar(car.type, look(id), pose, { arrow: !pose.inside, light: (1 + lift * 0.16) * (1 - 0.6 * (pose.depth ?? 0)), shadow: !pose.inside, grow: pop === undefined ? 1 : 1 + 0.16 * Math.sin(Math.min(1, pop / 260) * Math.PI) });
       if (waiting && !pose.inside) {

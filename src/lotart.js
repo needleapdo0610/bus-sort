@@ -1,0 +1,204 @@
+// How the special car parks look: painted ground that never moves, and the few parts that do.
+import { GROUND, RISE } from './gl.js';
+import { lookOf } from './backdrop.js';
+import { roundedLine } from './lots.js';
+
+const PADS = {
+  light: { pad: ['#98a1ba', '#a4adc4'], road: ['#74748f', '#82819e'], line: 'rgba(255,255,255,.62)', plate: ['#dfe6f1', '#b9c4d8'], plateEdge: '#5b62a8', stripe: '#c9d3e4', pit: '#3a3d63', garden: ['#9fd64a', '#6fae2a'] },
+  dark: { pad: ['#3a4262', '#414a6c'], road: ['#2b2c46', '#33344f'], line: 'rgba(200,210,255,.4)', plate: ['#66708f', '#4c5675'], plateEdge: '#363b78', stripe: '#59637f', pit: '#14162c', garden: ['#4f7a2a', '#365a1c'] },
+};
+
+const trace = (ctx, points, close = true) => {
+  points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  if (close) ctx.closePath();
+};
+
+function grow(line, by) {
+  // Pushes a closed line outwards along the direction its neighbours give it.
+  const area = line.reduce((sum, [x, y], i) => { const [a, b] = line[(i + 1) % line.length]; return sum + x * b - a * y; }, 0);
+  const way = area > 0 ? 1 : -1;
+  return line.map(([x, y], i) => {
+    const [ax, ay] = line[(i - 1 + line.length) % line.length];
+    const [bx, by_] = line[(i + 1) % line.length];
+    const unit = (dx, dy) => { const d = Math.hypot(dx, dy) || 1; return [dx / d, dy / d]; };
+    const [p, q] = [unit(x - ax, y - ay), unit(bx - x, by_ - y)];
+    const n = [p[1] + q[1], -(p[0] + q[0])];
+    const size = Math.max(0.55, (n[0] ** 2 + n[1] ** 2) / 2);
+    return [x + (n[0] / size) * by * way, y + (n[1] / size) * by * way];
+  });
+}
+
+// A white kerb round a piece of ground, as round the yard above.
+function kerb(ctx, draw, look, scale, u, wide = 5) {
+  ctx.lineJoin = ctx.lineCap = 'round';
+  for (const [color, dy, extra] of [[look.shadow, 3.4, 2.4], [look.kerbSide, 1, 0], [look.kerb, -0.8, -0.8]]) {
+    ctx.save();
+    ctx.translate(0, (dy * u) / GROUND);
+    ctx.beginPath();
+    draw(ctx);
+    ctx.restore();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = (wide + extra) * u;
+    ctx.stroke();
+  }
+}
+
+export function paintLot(ctx, view) {
+  const { lot } = view.level;
+  if (!lot) return;
+  const { scale, u, theme, originX, originY } = view;
+  const look = lookOf(theme);
+  const tint = PADS[theme] ?? PADS.light;
+  const at = (points) => points.map(([x, y]) => [x * scale, y * scale]);
+  const shade = (colors, from, to) => {
+    const fill = ctx.createLinearGradient(0, from * scale, 0, to * scale);
+    colors.forEach((color, i) => fill.addColorStop(i / (colors.length - 1), color));
+    return fill;
+  };
+  ctx.save();
+  ctx.translate(originX, originY);
+  ctx.scale(1, GROUND);
+  if (lot.kind === 'outline') {
+    const lines = lot.lines.map((line, i) => at(grow(line, i ? -2 : 2)));
+    ctx.beginPath();
+    for (const line of lines) trace(ctx, line);
+    ctx.fillStyle = shade(tint.pad, -60, 60);
+    ctx.fill('evenodd');
+    if (lines[1]) {
+      ctx.beginPath();
+      trace(ctx, lines[1]);
+      ctx.fillStyle = shade(tint.garden, -20, 20);
+      ctx.fill();
+    }
+    for (const line of lines) kerb(ctx, (c) => trace(c, line), look, scale, u);
+  }
+  if (lot.kind === 'streets') {
+    const top = ((view.split ? 0 : view.yardBottom + 6 * u) - originY) / GROUND / scale;
+    const half = lot.street / 2;
+    const [l, t, r, b] = [Math.min(...lot.pads.map((p) => p[0])), Math.min(...lot.pads.map((p) => p[1])), Math.max(...lot.pads.map((p) => p[2])), Math.max(...lot.pads.map((p) => p[3]))];
+    const far = 200;
+    // Streets run out of the car park on every side; the one going up meets the road.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-far * scale, top * scale, far * 2 * scale, 400 * scale);
+    ctx.clip();
+    const roads = (c) => { for (const x of lot.xs) c.rect((x - half) * scale, (top - 5) * scale, half * 2 * scale, (b + 6 - top + 5) * scale); for (const y of lot.ys) c.rect(-far * scale, (y - half) * scale, far * 2 * scale, half * 2 * scale); };
+    ctx.beginPath();
+    roads(ctx);
+    ctx.fillStyle = shade(tint.road, -60, 60);
+    ctx.fill();
+    ctx.setLineDash([3.4 * scale, 3 * scale]);
+    ctx.strokeStyle = tint.line;
+    ctx.lineWidth = 0.7 * scale;
+    ctx.beginPath();
+    const clear = half + 1;
+    for (const x of lot.xs) for (const [from, to] of [[top, lot.ys[0] - clear], ...lot.ys.map((y, i) => [y + clear, (lot.ys[i + 1] ?? b + 6 + clear) - clear])]) { ctx.moveTo(x * scale, from * scale); ctx.lineTo(x * scale, to * scale); }
+    for (const y of lot.ys) for (const side of [-1, 1]) { ctx.moveTo(side * clear * scale, y * scale); ctx.lineTo(side * far * scale, y * scale); }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+    void l; void t; void r;
+    for (const [x0, y0, x1, y1] of lot.pads) {
+      const draw = (c) => c.roundRect((x0 - 0.4) * scale, (y0 - 0.4) * scale, (x1 - x0 + 0.8) * scale, (y1 - y0 + 0.8) * scale, 3.4 * scale);
+      ctx.beginPath();
+      draw(ctx);
+      ctx.fillStyle = shade(tint.pad, -60, 60);
+      ctx.fill();
+      kerb(ctx, draw, look, scale, u);
+    }
+  }
+  if (lot.kind === 'lanes') {
+    const half = lot.pitch / 2;
+    const [l, r, b] = [lot.xs[0] - half, lot.xs.at(-1) + half, lot.depth + 1];
+    const draw = (c) => c.roundRect(l * scale, -2.6 * scale, (r - l) * scale, (b + 2.6) * scale, 3.4 * scale);
+    ctx.beginPath();
+    draw(ctx);
+    ctx.fillStyle = shade(tint.pad, 0, lot.depth);
+    ctx.fill();
+    ctx.strokeStyle = tint.line;
+    ctx.lineWidth = 0.75 * scale;
+    ctx.beginPath();
+    lot.xs.slice(1).forEach((x) => { ctx.moveTo((x - half) * scale, -1 * scale); ctx.lineTo((x - half) * scale, (b - 1) * scale); });
+    ctx.stroke();
+    kerb(ctx, draw, look, scale, u);
+  }
+  if (lot.kind === 'train') {
+    const lane = at(lot.lane);
+    for (const [color, wide] of [[look.shadow, 12.6], [look.kerb, 11.4], [tint.road[1], 9.8]]) {
+      ctx.beginPath();
+      trace(ctx, lane, false);
+      ctx.lineCap = 'butt';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = wide * scale;
+      ctx.stroke();
+    }
+    ctx.setLineDash([2.4 * scale, 3.4 * scale]);
+    ctx.beginPath();
+    trace(ctx, lane, false);
+    ctx.strokeStyle = tint.line;
+    ctx.lineWidth = 0.6 * scale;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  if (lot.kind === 'lift') {
+    const draw = (c) => c.roundRect((-lot.w - 1.6) * scale, (-lot.h - 1.6) * scale, (lot.w * 2 + 3.2) * scale, (lot.h * 2 + 3.2) * scale, 3 * scale);
+    ctx.beginPath();
+    draw(ctx);
+    ctx.fillStyle = tint.pit;
+    ctx.fill();
+    kerb(ctx, draw, look, scale, u);
+  }
+  ctx.restore();
+}
+
+function plate(ctx, wide, tint, radius) {
+  const fill = ctx.createRadialGradient(-radius * 0.3, -radius * 0.4, radius * 0.1, 0, 0, radius);
+  fill.addColorStop(0, tint.plate[0]);
+  fill.addColorStop(1, tint.plate[1]);
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+// The moving ground under the buses. `turn` is how far the round table has come, `sunk` how deep the platform is.
+export function drawLot(view, { turn = 0, sunk = 0 } = {}) {
+  const { stage, scale, theme } = view;
+  const { lot } = view.level;
+  const tint = PADS[theme] ?? PADS.light;
+  const { x, y } = view.lotPose({ x: 0, y: 0, angle: 0 });
+  if (lot.kind === 'carousel') {
+    const size = (lot.radius * 2 + 3) * scale;
+    view.shadow(x, y + 3 * scale, size * 1.12, size * 1.12, 0, 0.5);
+    const rim = stage.picture('table-rim', size, size, (ctx) => {
+      for (const [color, r] of [['#fff', lot.radius + 1.2], [tint.plateEdge, lot.radius + 0.3]]) { ctx.beginPath(); ctx.arc(0, 0, r * scale, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill(); }
+    });
+    stage.drawPicture('ground', rim, x, y + 1.4 * scale, { flat: true });
+    stage.drawPicture('ground', rim, x, y, { flat: true });
+    const top = stage.picture('table', size, size, (ctx) => {
+      const r = (lot.radius - 1) * scale;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      plate(ctx, size, tint, r);
+      // One bay for every bus, so that the turning shows.
+      ctx.strokeStyle = tint.plateEdge;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 0.6 * scale;
+      for (let i = 0; i < lot.seats; i++) {
+        const a = ((i + 0.5) / lot.seats) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * 9 * scale, Math.sin(a) * 9 * scale);
+        ctx.lineTo(Math.cos(a) * (lot.radius - 2) * scale, Math.sin(a) * (lot.radius - 2) * scale);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    });
+    stage.drawPicture('ground', top, x, y, { turn: (turn * Math.PI) / 180, flat: true });
+    stage.drawShape('hub', x, y, 0, (turn * Math.PI) / 180, scale, scale, scale, [1, 1, 1]);
+  }
+  if (lot.kind === 'lift') {
+    const depth = sunk * 11 * scale;
+    stage.drawShape('platform', x, y, -depth, 0, lot.w * scale, lot.h * scale, scale, [1, 1, 1].map((c) => c * (1 - 0.35 * sunk)));
+  }
+}
+
+export { roundedLine, RISE };
