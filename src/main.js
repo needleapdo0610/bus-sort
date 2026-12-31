@@ -198,7 +198,7 @@ function showTip(text) {
 }
 
 const sideways = matchMedia('(orientation: landscape) and (max-height: 520px) and (pointer: coarse)');
-const WIDE_ASPECT = 0.95;
+const WIDE_ASPECT = 0.8;
 const between = (low, value, high) => Math.min(high, Math.max(low, value));
 
 // Phones keep one unit per pixel. Bigger windows enlarge everything together, and wide ones put the car park beside the road.
