@@ -112,7 +112,8 @@ export class Renderer {
     this.lane = split ? this.outLane : 567 * u;
     this.roads = { left: this.buildRoad(-1), right: this.buildRoad(1) };
     this.bottom = bottom;
-    Object.assign(this, this.arrangeLot(level));
+    // A resize or another theme lays out the car park that is being played, whose buses may have rolled on already.
+    Object.assign(this, this.arrangeLot(level), { motion: this.motion ?? null });
     this.paint();
   }
 
@@ -303,6 +304,11 @@ export class Renderer {
 
   lotPose(car) {
     return { x: this.originX + car.x * this.scale, y: this.originY + car.y * this.scale * GROUND, z: 0, heading: (car.angle * Math.PI) / 180, scale: this.scale, street: car.street };
+  }
+
+  // The other way round: where in the car park a pose is.
+  lotPlace({ x, y, heading, street }) {
+    return { x: (x - this.originX) / this.scale, y: (y - this.originY) / this.scale / GROUND, angle: (heading * 180) / Math.PI, street };
   }
 
   beltShift(beltTime) {
