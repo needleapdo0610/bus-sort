@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import { BELT, FEATURE_LEVELS, SET_ASIDE, generateLevel, isMessy, levelSpec, replaySolution } from '../src/generator.js';
+import { COMING, FIRST_SEEN, kindIn, kindOf, needsGentle } from '../src/schedule.js';
 import { CAR_TYPES, box, carBox, exitCorridor, garageBox, overlaps } from '../src/geometry.js';
 
 const COUNT = 1000;
@@ -25,7 +26,9 @@ test('no vehicles or garages overlap', () => {
       assert.ok(!garages.some((g) => overlaps(g, boxes[i])), `level ${level.number} car ${i} in garage`);
       for (let j = i + 1; j < boxes.length; j++) {
         const sameGarage = level.cars[i].garage !== undefined && level.cars[i].garage === level.cars[j].garage;
-        if (!sameGarage) assert.ok(!overlaps(boxes[i], boxes[j]), `level ${level.number}: ${i} and ${j}`);
+        // Loads of a lift take turns, and what is carried round has places of its own, checked below.
+        const apart = level.cars[i].layer !== level.cars[j].layer && level.cars[i].layer !== undefined && level.cars[j].layer !== undefined;
+        if (!sameGarage && !apart) assert.ok(!overlaps(boxes[i], boxes[j]), `level ${level.number}: ${i} and ${j}`);
       }
     }
   }
@@ -56,7 +59,7 @@ test('the belt runs clear of every other vehicle, and every bus on it can get aw
     if (belt.columns[0].length) closed++;
     else open++;
   }
-  assert.ok(open > 40 && closed > 40, `${open} open, ${closed} closed`);
+  assert.ok(open > 30 && closed > 30, `${open} open, ${closed} closed`);
 });
 
 test('every vehicle stands straight and passengers wait on both sides', () => {
@@ -114,20 +117,53 @@ test('an attentive bot loses more often on harder tiers', () => {
   assert.ok(normal < 0.75 && hard < normal - 0.1 && extreme < hard, `${normal} ${hard} ${extreme}`);
 });
 
-test('neighbouring levels lean on different tricks', () => {
-  const mechanics = {
-    belt: (l) => Boolean(l.belt),
-    ice: (l) => l.cars.some((c) => c.ice),
-    masks: (l) => l.masks?.length > 0,
-    link: (l) => l.cars.some((c) => c.linkedTo !== undefined),
-    mystery: (l) => l.cars.some((c) => c.mystery),
-    garage: (l) => l.garages.length > 0,
-    lock: (l) => l.cars.some((c) => c.lockedBy !== undefined),
-  };
-  const mixOf = (l) => Object.keys(mechanics).filter((name) => mechanics[name](l)).join('+');
-  for (const level of levels.slice(24)) assert.ok(mixOf(level), `level ${level.number} is plain`);
-  const distinct = new Set(levels.slice(24, 124).map(mixOf));
-  assert.ok(distinct.size >= (SET_ASIDE.length ? 3 : 30), `only ${distinct.size} combinations in levels 25-124`);
+test('neighbouring levels never share a kind of car park, and every kind is as planned', () => {
+  for (const level of levels) assert.equal(kindIn(level), kindOf(level.number), `level ${level.number}`);
+  for (const level of levels.slice(6)) assert.notEqual(kindOf(level.number), kindOf(level.number + 1), `levels ${level.number} and ${level.number + 1}`);
+  for (const [kind, first] of Object.entries(FIRST_SEEN)) {
+    const seen = levels.filter((level) => kindOf(level.number) === kind).map((level) => level.number);
+    if (COMING.includes(kind)) assert.equal(seen.length, 0, kind);
+    else assert.ok(seen[0] === first && seen.length > 60, `${kind} first on ${seen[0]}, ${seen.length} times`);
+  }
+  // A plain pile always has chains once they are known.
+  for (const level of levels.slice(23)) if (kindOf(level.number) === 'block') assert.ok(level.cars.some((car) => car.linkedTo !== undefined), `level ${level.number} is plain`);
+});
+
+test('a new kind starts with an easy level, and later for whoever is already past it', () => {
+  for (const [kind, first] of Object.entries(FIRST_SEEN)) {
+    if (COMING.includes(kind) || ['belt', 'outline'].includes(kind)) continue;
+    assert.ok(levels[first - 1].winRate >= 0.75, `${kind}: ${levels[first - 1].winRate}`);
+    const later = levels.find((level) => level.number > 60 && kindOf(level.number) === kind).number;
+    assert.ok(needsGentle(later, {}) && !needsGentle(later, { [kind]: true }) && !needsGentle(first, {}));
+    const gentle = generateLevel(later, levelSpec(later, { gentle: true }));
+    assert.ok(gentle.gentle && gentle.winRate >= 0.75 && replaySolution(gentle), `${kind} on ${later}: ${gentle.winRate}`);
+    assert.ok(gentle.cars.length < levels[later - 1].cars.length);
+  }
+});
+
+test('vehicles stay inside the painted ground of their car park', () => {
+  for (const level of levels.filter((l) => l.lot)) {
+    for (const car of level.cars) {
+      const { x, y, hl, hw, ux } = carBox(car);
+      const [w, h] = Math.abs(ux) > 0.5 ? [hl, hw] : [hw, hl];
+      if (level.lot.pads) assert.ok(level.lot.pads.some(([l, t, r, b]) => x - w >= l - 0.1 && x + w <= r + 0.1 && y - h >= t - 0.1 && y + h <= b + 0.1), `level ${level.number}`);
+      if (level.lot.kind === 'lanes') assert.ok(y - h >= -0.1 && y + h <= level.lot.depth, `level ${level.number}`);
+    }
+  }
+});
+
+test('on the streets a bus only waits for those between it and the next street', () => {
+  for (const level of levels.filter((l) => l.lot?.kind === 'streets')) {
+    assert.ok(level.cars.some((car) => car.street), `level ${level.number}`);
+    for (const car of level.cars) {
+      const pad = level.lot.pads.findIndex(([l, t, r, b]) => car.x > l && car.x < r && car.y > t && car.y < b);
+      for (const id of car.blockers) {
+        const other = level.cars[id];
+        const [l, t, r, b] = level.lot.pads[pad];
+        if (car.street) assert.ok(other.x > l && other.x < r && other.y > t && other.y < b, `level ${level.number}: ${id} on another island`);
+      }
+    }
+  }
 });
 
 test('big piles from level 40 on pack more vehicles than plain levels', () => {

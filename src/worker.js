@@ -1,9 +1,10 @@
-import { generateLevel } from './generator.js';
+import { generateLevel, levelSpec } from './generator.js';
 
 self.onmessage = ({ data }) => {
+  const { number, gentle } = data;
   try {
-    self.postMessage({ number: data, level: generateLevel(data) });
+    self.postMessage({ number, level: generateLevel(number, levelSpec(number, { gentle })) });
   } catch (error) {
-    self.postMessage({ number: data, error: String(error) });
+    self.postMessage({ number, error: String(error) });
   }
 };

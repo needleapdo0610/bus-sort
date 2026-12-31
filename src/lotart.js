@@ -1,7 +1,6 @@
 // How the special car parks look: painted ground that never moves, and the few parts that do.
-import { GROUND, RISE } from './gl.js';
+import { GROUND } from './gl.js';
 import { lookOf } from './backdrop.js';
-import { roundedLine } from './lots.js';
 
 const PADS = {
   light: { pad: ['#98a1ba', '#a4adc4'], road: ['#74748f', '#82819e'], line: 'rgba(255,255,255,.62)', plate: ['#dfe6f1', '#b9c4d8'], plateEdge: '#5b62a8', stripe: '#c9d3e4', pit: '#3a3d63', garden: ['#9fd64a', '#6fae2a'] },
@@ -75,7 +74,7 @@ export function paintLot(ctx, view) {
   if (lot.kind === 'streets') {
     const top = ((view.split ? 0 : view.yardBottom + 6 * u) - originY) / GROUND / scale;
     const half = lot.street / 2;
-    const [l, t, r, b] = [Math.min(...lot.pads.map((p) => p[0])), Math.min(...lot.pads.map((p) => p[1])), Math.max(...lot.pads.map((p) => p[2])), Math.max(...lot.pads.map((p) => p[3]))];
+    const b = Math.max(...lot.pads.map((p) => p[3]));
     const far = 200;
     // Streets run out of the car park on every side; the one going up meets the road.
     ctx.save();
@@ -97,7 +96,6 @@ export function paintLot(ctx, view) {
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
-    void l; void t; void r;
     for (const [x0, y0, x1, y1] of lot.pads) {
       const draw = (c) => c.roundRect((x0 - 0.4) * scale, (y0 - 0.4) * scale, (x1 - x0 + 0.8) * scale, (y1 - y0 + 0.8) * scale, 3.4 * scale);
       ctx.beginPath();
@@ -169,12 +167,12 @@ export function drawLot(view, { turn = 0, sunk = 0 } = {}) {
   if (lot.kind === 'carousel') {
     const size = (lot.radius * 2 + 3) * scale;
     view.shadow(x, y + 3 * scale, size * 1.12, size * 1.12, 0, 0.5);
-    const rim = stage.picture('table-rim', size, size, (ctx) => {
+    const rim = stage.picture(`table-rim|${lot.seats}|${scale.toFixed(2)}`, size, size, (ctx) => {
       for (const [color, r] of [['#fff', lot.radius + 1.2], [tint.plateEdge, lot.radius + 0.3]]) { ctx.beginPath(); ctx.arc(0, 0, r * scale, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill(); }
     });
     stage.drawPicture('ground', rim, x, y + 1.4 * scale, { flat: true });
     stage.drawPicture('ground', rim, x, y, { flat: true });
-    const top = stage.picture('table', size, size, (ctx) => {
+    const top = stage.picture(`table|${lot.seats}|${scale.toFixed(2)}`, size, size, (ctx) => {
       const r = (lot.radius - 1) * scale;
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, Math.PI * 2);
@@ -195,10 +193,13 @@ export function drawLot(view, { turn = 0, sunk = 0 } = {}) {
     stage.drawPicture('ground', top, x, y, { turn: (turn * Math.PI) / 180, flat: true });
     stage.drawShape('hub', x, y, 0, (turn * Math.PI) / 180, scale, scale, scale, [1, 1, 1]);
   }
+  if (lot.kind === 'outline' && lot.lines[1]) {
+    const wide = Math.max(...lot.lines[1].map(([a]) => a)) / 8.6;
+    const long = Math.max(...lot.lines[1].map(([, b]) => b)) / 8.6;
+    stage.drawShape('hub', x, y, 0, 0, wide * scale, long * scale, Math.min(wide, 1.3) * scale, [1, 1, 1]);
+  }
   if (lot.kind === 'lift') {
     const depth = sunk * 11 * scale;
     stage.drawShape('platform', x, y, -depth, 0, lot.w * scale, lot.h * scale, scale, [1, 1, 1].map((c) => c * (1 - 0.35 * sunk)));
   }
 }
-
-export { roundedLine, RISE };

@@ -15,7 +15,8 @@ function arrange(size, level) {
   return renderer;
 }
 
-const LEVELS = [1, 8, 12, 25, 30, 60, 100];
+// One of every kind of car park, small and full.
+const LEVELS = [1, 6, 8, 12, 16, 19, 25, 29, 30, 32, 47, 60, 100];
 const PHONES = [[390, 844], [360, 640], [375, 667], [320, 568], [430, 932], [412, 915], [360, 800], [500, 992]];
 const WIDE = [[1440, 900, 780], [1024, 768, 553], [1920, 1080, 1056], [844, 390, 532], [1280, 720, 704]];
 

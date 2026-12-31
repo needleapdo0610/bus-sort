@@ -17,6 +17,8 @@ export class SoftStage {
     this.pictures = new Map();
     this.layers = { ground: [], solid: [], top: [] };
     this.backdrop = null;
+    this.sheets = new Map();
+    this.laid = [];
   }
 
   resize(width, height, ratio) {
@@ -29,6 +31,22 @@ export class SoftStage {
 
   setBackdrop(canvas) {
     this.backdrop = canvas;
+  }
+
+  setSheet(key, canvas) {
+    this.sheets.set(key, canvas);
+  }
+
+  dropSheet(key) {
+    this.sheets.delete(key);
+  }
+
+  drawSheet(key, x, y, width, height, alpha = 1) {
+    if (this.sheets.has(key)) this.laid.push({ key, x, y, width, height, alpha });
+  }
+
+  tidy() {
+    if (this.pictures.size > 400) this.pictures.clear();
   }
 
   picture(key, width, height, paint, detail = this.ratio) {
@@ -191,6 +209,12 @@ export class SoftStage {
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     if (this.backdrop) ctx.drawImage(this.backdrop, 0, 0, this.canvas.width, this.canvas.height);
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    for (const { key, x, y, width, height, alpha } of this.laid) {
+      ctx.globalAlpha = alpha;
+      if (this.sheets.has(key)) ctx.drawImage(this.sheets.get(key), x, y, width, height);
+    }
+    ctx.globalAlpha = 1;
+    this.laid.length = 0;
     this.stampPictures(layers.ground);
     layers.solid.sort((a, b) => a.near - b.near);
     for (const shape of layers.solid) {

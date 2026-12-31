@@ -193,6 +193,8 @@ export class Stage {
     this.layers = { ground: { batch: new Batch(), buffer: gl.createBuffer() }, top: { batch: new Batch(), buffer: gl.createBuffer() }, back: { batch: new Batch(), buffer: gl.createBuffer() } };
     this.backdrop = this.newTexture();
     this.atlas = this.newTexture();
+    this.sheets = new Map();
+    this.laid = [];
     this.clearPictures();
   }
 
@@ -229,6 +231,31 @@ export class Stage {
     gl.bindTexture(gl.TEXTURE_2D, this.backdrop);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+  }
+
+  // A sheet is a big picture with a texture of its own: the painted ground of one car park. Two can be out at once.
+  setSheet(key, canvas) {
+    const { gl } = this;
+    const texture = this.sheets.get(key) ?? this.newTexture();
+    this.sheets.set(key, texture);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+  }
+
+  dropSheet(key) {
+    if (this.sheets.has(key)) this.gl.deleteTexture(this.sheets.get(key));
+    this.sheets.delete(key);
+  }
+
+  // Lies on the backdrop, under everything else; x and y are its top left corner.
+  drawSheet(key, x, y, width, height, alpha = 1) {
+    if (this.sheets.has(key)) this.laid.push({ key, x: x + width / 2, y: y + height / 2, width, height, alpha });
+  }
+
+  // Throws the small pictures away before they fill their texture. Only between two frames, as they may be in use.
+  tidy() {
+    if (this.shelf.y > ATLAS * 0.5) this.clearPictures();
   }
 
   // Pictures are painted once with the 2D canvas and kept in one big texture.
@@ -316,6 +343,7 @@ export class Stage {
     const { gl } = this;
     if (this.lost) {
       for (const holder of [...Object.values(this.meshes), ...Object.values(this.layers)]) holder.batch.count = 0;
+      this.laid.length = 0;
       return;
     }
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -327,6 +355,12 @@ export class Stage {
       this.layers.back.batch.add(this.width / 2, this.height / 2, this.width, this.height, 0, 0, 1, 0, 1, 1, 0, 1);
       this.drawLayer('back', this.backdrop);
     }
+    for (const { key, x, y, width, height, alpha } of this.laid) {
+      if (!this.sheets.has(key)) continue;
+      this.layers.back.batch.add(x, y, width, height, 0, 0, 1, 0, alpha, 1, 0, 1);
+      this.drawLayer('back', this.sheets.get(key));
+    }
+    this.laid.length = 0;
     this.drawLayer('ground', this.atlas);
 
     gl.useProgram(this.shapeProgram);

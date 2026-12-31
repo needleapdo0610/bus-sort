@@ -4,6 +4,7 @@ import {
 import { Game, LANES } from './engine.js';
 import { playOut } from './bots.js';
 import { createRng, mixSeed } from './rng.js';
+import { isFirst, kindOf, pictureOf } from './schedule.js';
 import { OUTLINES, planBelts, planCarousel, planLanes, planLift, planOutline, planStreets, planTrain, trainBoxes, trainPoses } from './lots.js';
 
 export const FEATURE_LEVELS = { belt: 8, mystery: 7, garage: 10, ice: 13, masks: 16, lock: 19, link: 23 };
@@ -28,8 +29,9 @@ const PRESSURE_STEPS = 5;
 const MIN_RUN = 2;
 const MAX_RUN = 6;
 const JITTER = 5;
-const CLOSE_ENOUGH = 0.04;
+const CLOSE_ENOUGH = 0.05;
 const PLAYOUTS = 24;
+const CLOSER_LOOK = 36;
 const LINK_REACH = 17;
 
 const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
@@ -55,20 +57,20 @@ function colorCount(level) {
 }
 
 export function tierOf(level) {
+  if (isFirst(level)) return 0;
   if (level <= 3) return 0;
   if (level % 10 === 0) return 3;
   if (level % 5 === 0 || (level > 15 && level % 5 === 3) || (level > 50 && level % 10 === 7)) return 2;
   return level <= 11 && level % 10 === 1 ? 0 : 1;
 }
 
-// Every level past the tutorials puts one or more unlocked mechanics in the spotlight: they are sure to appear and come
-// in bigger doses, so neighbouring levels lean on different tricks instead of all sharing the same loose mix.
-const MIXABLE = ['mystery', 'garage', 'ice', 'masks', 'lock', 'link', 'belt'].filter((name) => !SET_ASIDE.includes(name));
+// Besides the kind of car park, the tricks that are not set aside are mixed in loosely.
+const MIXABLE = ['mystery', 'garage', 'ice', 'masks', 'lock'].filter((name) => !SET_ASIDE.includes(name));
 
 function spotlightOf(level, tier) {
   const unlocked = MIXABLE.filter((name) => level > FEATURE_LEVELS[name]);
   if (level < 8 || !unlocked.length) return [];
-  const count = MIXABLE.length < 3 && tier < 2 ? 1 : Math.min(unlocked.length, level < 25 ? 1 : level < 60 ? 2 : tier >= 2 ? 3 : 2);
+  const count = Math.min(unlocked.length, level < 25 ? 1 : level < 60 ? 2 : tier >= 2 ? 3 : 2);
   return createRng(mixSeed(level, 0x5f0)).shuffle(unlocked).slice(0, count);
 }
 
@@ -76,12 +78,19 @@ function spotlightOf(level, tier) {
 // about a third more vehicles, so exit paths cross and dig deeper.
 export function isMessy(level) {
   const tier = tierOf(level);
+  if (!['block', 'belt', 'belts'].includes(kindOf(level))) return false;
   return (tier === 3 && level >= 20) || (tier === 2 && level >= 25 && level % 10 === 5);
 }
 
-export function levelSpec(level) {
+// These two are laid out below; all others come from lots.js.
+const PLAIN_KINDS = ['block', 'belt'];
+
+// `gentle` is for somebody who meets a kind for the first time on a level far beyond the one that introduces it.
+export function levelSpec(level, { gentle = false } = {}) {
   const tier = tierOf(level);
-  const messy = isMessy(level);
+  const kind = kindOf(level);
+  const easy = gentle || isFirst(level);
+  const messy = isMessy(level) && !gentle;
   const progress = 1 - Math.exp(-(level - 1) / 10);
   const cars = Math.round(baseCarCount(level) * [0.85, 1, 1.05, 1.1][tier]);
   const spotlight = spotlightOf(level, tier);
@@ -94,18 +103,21 @@ export function levelSpec(level) {
   return {
     level,
     tier,
+    ...(!PLAIN_KINDS.includes(kind) && { kind: kind === 'outline' ? pictureOf(level) : kind }),
+    ...(gentle && { gentle }),
     spotlight,
     messy,
-    cars: messy ? Math.round(Math.min(64, cars * 1.3) + 22 * Math.min(1, Math.max(0, (level - 40) / 120))) : Math.min(50, Math.max(6, cars)),
-    colors: colorCount(level),
-    target: [lerp(0.95, 0.75, progress), lerp(0.8, 0.35, progress), lerp(0.5, 0.15, progress), lerp(0.3, 0.06, progress)][tier],
-    belt: feature('belt'),
+    cars: easy ? Math.round(Math.max(14, Math.min(34, cars * 0.8))) : messy ? Math.round(Math.min(64, cars * 1.3) + 22 * Math.min(1, Math.max(0, (level - 40) / 120))) : Math.min(50, Math.max(6, cars)),
+    colors: easy ? Math.min(8, colorCount(level) - 1) : colorCount(level),
+    target: easy ? 0.9 : [lerp(0.95, 0.75, progress), lerp(0.8, 0.35, progress), lerp(0.5, 0.15, progress), lerp(0.3, 0.06, progress)][tier],
+    belt: kind === 'belt' ? { chance: 1 } : null,
     mystery: feature('mystery', { share: 0.08 + 0.08 * progress }, { share: 0.16 + 0.1 * progress }),
     garage: feature('garage', { max: level < 35 ? 1 : 2, stack: 4 }, { max: level < 35 ? 2 : 3, stack: 5 }),
     ice: feature('ice', { max: level < 35 ? 2 : 4 }, { max: level < 35 ? 4 : 6 }),
     masks: feature('masks', { share: 0.12 + 0.12 * progress }, { share: 0.25 + 0.2 * progress }),
     lock: feature('lock', { max: level < 35 ? 1 : 3 }, { max: level < 35 ? 2 : 3 }),
-    link: feature('link', { max: level < 40 ? 1 : 2 }, { max: level < 40 ? 2 : 3 }),
+    // A plain pile always has chains, the belt only now and then.
+    link: level < FEATURE_LEVELS.link || !PLAIN_KINDS.includes(kind) || easy ? null : { chance: kind === 'block' ? 1 : mix, max: level < 40 ? 2 : 3 },
     typeWeights: level <= 3 ? [0.8, 0.2, 0] : tier >= 2 ? [0.3, 0.38, 0.32] : [0.42, 0.36, 0.22],
   };
 }
@@ -227,12 +239,12 @@ function placeCars(rng, spec, { areas, belt }, garages, count) {
         const right = left + w;
         const bottom = top + h;
         if (left < area.left - 0.01 || right > area.right + 0.01 || top < area.top - 0.01 || bottom > area.bottom + 0.01) return;
-        if (area.fits && !area.fits(left, top, right, bottom)) return;
         const x = (left + right) / 2;
         const y = (top + bottom) / 2;
         const score = ((area.flat ?? 1) * ((x - midX) / spanX) ** 2 + ((y - midY) / spanY) ** 2) * (0.72 + 0.56 * rng.next());
         if (best && score >= best.score) return;
         for (const t of taken) if (left < t.right + GAP - 0.01 && right > t.left - GAP + 0.01 && top < t.bottom + ROW_GAP - 0.01 && bottom > t.top - ROW_GAP + 0.01) return;
+        if (area.fits && !area.fits(left, top, right, bottom)) return;
         best = { score, x, y, upright, left, right, top, bottom, type };
       };
       const first = rng.chance(0.5);
@@ -530,7 +542,7 @@ function buildKind(spec, rng) {
   }
   if (order.length < spec.cars * 0.8) return null;
   blockKind(order, lot, columns, streetAhead, train);
-  return { number: spec.level, tier: spec.tier, cars: order, lot, garages: [] };
+  return { number: spec.level, tier: spec.tier, ...(spec.gentle && { gentle: true }), cars: order, lot, garages: [] };
 }
 
 // Who stands in whose way in a special car park.
@@ -601,6 +613,7 @@ function buildLayout(spec, rng, floor = 0.8) {
   return {
     number: spec.level,
     tier: spec.tier,
+    ...(spec.gentle && { gentle: true }),
     cars,
     ...(belt && { belt: { y: belt.y, reach: belt.reach, outer: belt.outer, slots: belt.slots, columns: belt.columns } }),
     garages: garages.map(({ x, y, angle }, index) => ({
@@ -628,16 +641,24 @@ export function measureDifficulty(level, rng, runs = PLAYOUTS) {
 export function generateLevel(number, spec = levelSpec(number)) {
   let best = null;
   let bestGap = Infinity;
-  for (let attempt = 0, layouts = 0; layouts < LAYOUTS_TRIED[spec.tier] && attempt < 200 && bestGap > CLOSE_ENOUGH; attempt++) {
+  // The longer it takes, the less exact the difficulty has to be, so that nobody waits long for a level.
+  const closeEnough = (layouts) => CLOSE_ENOUGH + layouts * (number > 20 ? 0.012 : 0.007);
+  for (let attempt = 0, layouts = 0; layouts < LAYOUTS_TRIED[spec.tier] && attempt < 200 && bestGap > closeEnough(layouts); attempt++) {
     const rng = createRng(mixSeed(number, attempt));
     const layout = buildLayout(spec, rng, spec.messy && attempt < 120 ? 0.85 : 0.8);
     if (!layout) continue;
     layouts++;
     let [low, high] = [0, 1];
-    for (let step = 0; step < PRESSURE_STEPS && bestGap > CLOSE_ENOUGH; step++) {
+    for (let step = 0; step < PRESSURE_STEPS && bestGap > closeEnough(layouts); step++) {
       const pressure = (low + high) / 2;
       const level = fillQueue(rng, spec, layout, pressure);
-      const { winRate, solution } = measureDifficulty(level, rng);
+      let { winRate, solution } = measureDifficulty(level, rng);
+      if (Math.abs(winRate - spec.target) < bestGap) {
+        // A promising one is looked at more closely, because a few lucky or unlucky runs say little.
+        const more = measureDifficulty(level, rng, CLOSER_LOOK);
+        winRate = (winRate * PLAYOUTS + more.winRate * CLOSER_LOOK) / (PLAYOUTS + CLOSER_LOOK);
+        solution ??= more.solution;
+      }
       if (winRate > spec.target) low = pressure;
       else high = pressure;
       const gap = Math.abs(winRate - spec.target);
@@ -646,7 +667,7 @@ export function generateLevel(number, spec = levelSpec(number)) {
       best = { ...level, winRate, solution };
     }
   }
-  if (!best && spec.messy) return generateLevel(number, { ...levelSpec(number), messy: false, cars: Math.min(50, spec.cars) });
+  if (!best && spec.messy) return generateLevel(number, { ...spec, messy: false, cars: Math.min(50, spec.cars) });
   if (!best) throw new Error(`No solvable layout found for level ${number}`);
   return best;
 }

@@ -6,6 +6,8 @@ Plain HTML, WebGL and ES modules. No dependencies and no build step. `src/soft.j
 
 The pace constants at the top of `src/main.js` were measured from a recording: one turn of the ring takes 6.4 seconds. `SET_ASIDE` in `src/generator.js` lists the tricks that are switched off for a calmer car park; empty it to bring them back.
 
+`src/schedule.js` says which kind of car park every level gets, `src/lots.js` lays the special ones out, `src/lotart.js` paints their ground and `src/lotmotion.js` moves what rolls up. A car park is drawn on its own, over one background that is the same on every level: `renderer.prepareLot(level)` gets the next one ready ahead of time and `renderer.drawCarPark(scene, { lot, x, y, alpha })` draws it anywhere.
+
 - `npm test`: engine rules, booster safety and levels 1-1000
 - `npm run stats -- 200`: bot win rates and generation time per difficulty band
 - `npm run serve`, then `node tools/e2e.mjs`: playthroughs in headless Chrome (macOS). It still expects the buttons from before the 3D rework and has to be brought up to date first

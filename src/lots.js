@@ -9,6 +9,18 @@ const TAU = Math.PI * 2;
 const STRETCH = 1.16;
 
 const curve = (count, at) => Array.from({ length: count }, (_, i) => at(i / count));
+// The outline of several circles laid over each other, seen from (0, y): the farthest edge in every direction.
+const blob = (circles, y = 0, count = 96) => curve(count, (t) => {
+  const [dx, dy] = [Math.sin(t * TAU), -Math.cos(t * TAU)];
+  let far = 0;
+  for (const [cx, cy, r] of circles) {
+    const along = cx * dx + (cy - y) * dy;
+    const off = r * r - (cx * cx + (cy - y) ** 2 - along * along);
+    if (off > 0) far = Math.max(far, along + Math.sqrt(off));
+  }
+  return [dx * far, y + dy * far];
+});
+const mirrored = (half) => [...half, ...half.filter(([x]) => x).map(([x, y]) => [-x, y]).reverse()];
 const circle = (r, x = 0, y = 0, count = 40) => curve(count, (t) => [x + Math.cos(t * TAU) * r, y + Math.sin(t * TAU) * r]);
 
 // Outlines are closed lines round (0, 0), about one unit from it. A second line is a hole.
@@ -17,11 +29,18 @@ export const OUTLINES = {
     const a = t * TAU;
     return [1.12 * Math.sign(Math.sin(a)) * Math.abs(Math.sin(a)) ** 2.4, -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) / 15 + 0.12];
   })],
-  ring: [circle(1.12), circle(0.4)],
+  garden: [circle(1.12), circle(0.4)],
   diamond: [[[0, -1.3], [1.3, 0], [0, 1.3], [-1.3, 0]]],
   cross: [[[-0.45, -1.2], [0.45, -1.2], [0.45, -0.45], [1.2, -0.45], [1.2, 0.45], [0.45, 0.45], [0.45, 1.2], [-0.45, 1.2], [-0.45, 0.45], [-1.2, 0.45], [-1.2, -0.45], [-0.45, -0.45]]],
   cat: [[[-1.0, -1.22], [-0.5, -0.86], [0.5, -0.86], [1.0, -1.22], [1.14, -0.3], [1.1, 0.3], [0.78, 0.76], [0.3, 0.95], [-0.3, 0.95], [-0.78, 0.76], [-1.1, 0.3], [-1.16, -0.3]]],
-  flower: [curve(90, (t) => { const r = 0.98 + 0.27 * Math.cos(t * TAU * 5 + Math.PI); return [Math.sin(t * TAU) * r, Math.cos(t * TAU) * r]; })],
+  star: [curve(90, (t) => { const r = 0.98 + 0.27 * Math.cos(t * TAU * 5 + Math.PI); return [Math.sin(t * TAU) * r, Math.cos(t * TAU) * r]; })],
+  clover: [blob([[-0.56, -0.5, 0.66], [0.56, -0.5, 0.66], [-0.56, 0.5, 0.66], [0.56, 0.5, 0.66]])],
+  bear: [blob([[0, 0.12, 1.02], [-0.8, -0.8, 0.42], [0.8, -0.8, 0.42]])],
+  fish: [[[-1.3, 0], [-1.02, -0.42], [-0.6, -0.72], [-0.1, -0.84], [0.35, -0.68], [0.68, -0.32], [1.3, -0.82], [1.3, 0.82], [0.68, 0.32], [0.35, 0.68], [-0.1, 0.84], [-0.6, 0.72], [-1.02, 0.42]]],
+  house: [mirrored([[0, -1.25], [1.25, -0.3], [0.95, -0.3], [0.95, 1.05]])],
+  crown: [mirrored([[0, -1.05], [0.42, -0.25], [1.2, -0.95], [1.05, 0.85]])],
+  mushroom: [mirrored([[0, -1.15], [0.5, -1.05], [0.95, -0.72], [1.22, -0.2], [1.2, 0.12], [0.52, 0.14], [0.58, 1.05]])],
+  butterfly: [mirrored([[0.16, -0.62], [0.4, -0.95], [0.85, -1.12], [1.24, -0.86], [1.2, -0.3], [0.78, 0.02], [1.02, 0.4], [0.92, 0.86], [0.46, 0.98], [0.16, 0.62]])],
   tree: [[[0, -1.4], [0.72, -0.62], [0.46, -0.62], [0.98, 0.12], [0.64, 0.12], [1.22, 0.9], [0.3, 0.9], [0.3, 1.3], [-0.3, 1.3], [-0.3, 0.9], [-1.22, 0.9], [-0.64, 0.12], [-0.98, 0.12], [-0.46, -0.62], [-0.72, -0.62]]],
 };
 
@@ -49,7 +68,7 @@ const fitsInto = (lines, slack) => (left, top, right, bottom) => {
 export function planOutline(rng, spec, sizeFor, name) {
   const outline = OUTLINES[name];
   const full = areaOf(outline[0]) - (outline[1] ? areaOf(outline[1]) : 0);
-  const size = Math.sqrt((sizeFor(spec.cars) * 1.14) / full / STRETCH);
+  const size = Math.sqrt((sizeFor(spec.cars) * (outline[1] ? 1.26 : 1.16)) / full / STRETCH);
   const lines = outline.map((line) => line.map(([x, y]) => [round(x * size), round(y * size * STRETCH)]));
   const xs = lines[0].map(([x]) => x);
   const ys = lines[0].map(([, y]) => y);
@@ -65,9 +84,10 @@ export function planOutline(rng, spec, sizeFor, name) {
 
 // Islands with streets between them. Reaching a street is as good as being out.
 const STREET = 12;
-export function planStreets(rng, spec, sizeFor, rows = 2) {
-  const total = sizeFor(spec.cars) * 1.3;
-  const width = Math.min(52, Math.max(27, Math.sqrt(total / rows / 2 / 0.8)));
+export function planStreets(rng, spec, sizeFor) {
+  const rows = spec.cars >= 34 && rng.chance(0.5) ? 3 : 2;
+  const total = sizeFor(spec.cars) * 1.42;
+  const width = Math.min(52, Math.max(23, Math.sqrt((total / rows / 2) * (rows > 2 ? 1.5 : 0.9))));
   const height = total / rows / 2 / width;
   const areas = [];
   const ys = [];

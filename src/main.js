@@ -1,5 +1,7 @@
 import { BASE_SLOTS, Game, MAX_SLOTS, STATUS, adoptOldBoard, isUntouched } from './engine.js';
-import { TIERS, generateLevel, tierOf } from './generator.js';
+import { TIERS, generateLevel, levelSpec, tierOf } from './generator.js';
+import { kindIn, kindOf, needsGentle } from './schedule.js';
+import { LotMotion } from './lotmotion.js';
 import { CAR_TYPES, carBox, exitCorridor, freeDistance, garageBox, overlaps } from './geometry.js';
 import { shuffleCarColors } from './bots.js';
 import { createRng } from './rng.js';
@@ -102,10 +104,16 @@ try {
   worker = null;
 }
 
+const orderFor = (number) => ({ number, gentle: needsGentle(number, store.met) });
+
 function loadLevel(number) {
-  const level = levelCache.get(number) ?? generateLevel(number);
+  // A kind of car park counts as met once a level of it has been won.
+  if (game?.isWon()) store.met[kindIn(game.level)] = true;
+  const order = orderFor(number);
+  const ready = levelCache.get(number);
+  const level = ready && Boolean(ready.gentle) === order.gentle ? ready : generateLevel(number, levelSpec(number, order));
   levelCache.clear();
-  worker?.postMessage(number + 1);
+  worker?.postMessage(orderFor(number + 1));
   return level;
 }
 
@@ -153,11 +161,15 @@ function resumeSavedBoard() {
       if (isUntouched(store.level, store.state, store.boosters)) return false;
       const { level, state } = adoptOldBoard(store.level, store.state);
       begin(new Game(level, state));
-    } else begin(new Game(store.level, store.state));
+    } else {
+      // The same goes for one whose number has got another kind of car park since.
+      if (isUntouched(store.level, store.state, store.boosters) && kindIn(store.level) !== kindOf(store.number)) return false;
+      begin(new Game(store.level, store.state));
+    }
   } catch {
     return false;
   }
-  worker?.postMessage(store.number + 1);
+  worker?.postMessage(orderFor(store.number + 1));
   return true;
 }
 
@@ -171,8 +183,10 @@ function begin(nextGame) {
   };
   setPicking(false);
   closeDialog();
+  renderer.motion = scene.motion = null;
   layout();
   scene.crowd = new Crowd(game, renderer);
+  renderer.motion = scene.motion = new LotMotion(game, renderer);
   updateHud();
   replay($('title'), 'arrive');
   introduce();
@@ -411,8 +425,8 @@ function refuse(id, reason) {
     toast('這台車上鎖了，先開走帶鑰匙的車');
   }
   const car = game.level.cars[id];
-  const here = car.belt ? { ...car, x: renderer.beltPlace(car, scene.beltTime).x } : car;
-  const others = game.level.cars.flatMap((other, i) => (i !== id && !other.belt && game.status[i] === STATUS.LOT ? [carBox(other)] : []));
+  const here = renderer.placeOf(id, scene.beltTime);
+  const others = game.level.cars.flatMap((other, i) => (i !== id && !other.belt && game.status[i] === STATUS.LOT ? [carBox(renderer.placeOf(i))] : []));
   others.push(...game.level.garages.map((g) => garageBox(g)));
   const gap = reason !== 'blocked' ? 1 : freeDistance(here, others);
   scene.bumps = scene.bumps.filter((b) => b.id !== id);
@@ -437,7 +451,7 @@ function firstBlocker(car, blockers) {
   let bestAhead = Infinity;
   for (const other of blockers) {
     if (game.status[other] !== STATUS.LOT) continue;
-    const o = game.level.cars[other];
+    const o = renderer.placeOf(other);
     const ahead = (o.x - car.x) * Math.cos(heading) + (o.y - car.y) * Math.sin(heading);
     if (ahead > 0 && ahead < bestAhead) {
       bestAhead = ahead;
@@ -703,6 +717,7 @@ function advanceRing(dt) {
 function update(dt) {
   scene.time += dt;
   scene.beltTime += dt;
+  scene.motion.update(dt);
   answerBeltCalls();
   scene.movers = scene.movers.filter((mover) => {
     if (!advanceMover(mover, dt)) return true;
@@ -1015,6 +1030,7 @@ addEventListener('hashchange', offerLinkedBackup);
 preventZoom();
 if (typeof store.stars !== 'object' || !store.stars) store.stars = {};
 if (typeof store.seen !== 'object' || !store.seen) store.seen = {};
+if (typeof store.met !== 'object' || !store.met) store.met = {};
 if (!(store.frontier >= 1)) store.frontier = store.number;
 const handedOver = progressFromSafari();
 if (handedOver) {
