@@ -642,7 +642,10 @@ export function generateLevel(number, spec = levelSpec(number)) {
   let best = null;
   let bestGap = Infinity;
   // The longer it takes, the less exact the difficulty has to be, so that nobody waits long for a level.
-  const closeEnough = (layouts) => CLOSE_ENOUGH + layouts * (number > 20 ? 0.012 : 0.007);
+  // The first levels are what everybody plays, so they are kept exact.
+  const early = number <= 20;
+  const closeEnough = (layouts) => (early ? 0.03 + layouts * 0.004 : CLOSE_ENOUGH + layouts * 0.012);
+  const closer = early ? CLOSER_LOOK * 2 : CLOSER_LOOK;
   for (let attempt = 0, layouts = 0; layouts < LAYOUTS_TRIED[spec.tier] && attempt < 200 && bestGap > closeEnough(layouts); attempt++) {
     const rng = createRng(mixSeed(number, attempt));
     const layout = buildLayout(spec, rng, spec.messy && attempt < 120 ? 0.85 : 0.8);
@@ -655,8 +658,8 @@ export function generateLevel(number, spec = levelSpec(number)) {
       let { winRate, solution } = measureDifficulty(level, rng);
       if (Math.abs(winRate - spec.target) < bestGap) {
         // A promising one is looked at more closely, because a few lucky or unlucky runs say little.
-        const more = measureDifficulty(level, rng, CLOSER_LOOK);
-        winRate = (winRate * PLAYOUTS + more.winRate * CLOSER_LOOK) / (PLAYOUTS + CLOSER_LOOK);
+        const more = measureDifficulty(level, rng, closer);
+        winRate = (winRate * PLAYOUTS + more.winRate * closer) / (PLAYOUTS + closer);
         solution ??= more.solution;
       }
       if (winRate > spec.target) low = pressure;
