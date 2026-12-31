@@ -193,6 +193,15 @@ function showTip(text) {
   $('tip').hidden = false;
 }
 
+// Without WebGL there is nothing to draw with: say so instead of showing an empty page.
+function explainBlankScreen(error) {
+  document.body.dataset.screen = 'blank';
+  $('home').hidden = $('levels').hidden = true;
+  openDialog({ title: '畫不出遊戲畫面', body: `這個瀏覽器沒有開啟 3D 繪圖（WebGL）。\n請更新瀏覽器，或換 Safari、Chrome 再開一次。\n進度還在，不會不見。`, actions: [{ label: '再試一次', primary: true, run: () => location.reload() }] });
+  $('dialog-close').hidden = true;
+  console.error(error);
+}
+
 const sideways = matchMedia('(orientation: landscape) and (max-height: 520px) and (pointer: coarse)');
 const WIDE_ASPECT = 0.95;
 const between = (low, value, high) => Math.min(high, Math.max(low, value));
@@ -928,6 +937,7 @@ $('restart').addEventListener('click', () => {
   openDialog({ title: '重玩這關？', body: '這關會從頭開始', actions: [{ label: '重玩', primary: true, run: restart }, { label: '繼續玩' }] });
 });
 addEventListener('resize', () => {
+  if (!scene) return;
   layout();
   // Buses on the move finish their drive on the new layout.
   for (const mover of scene?.movers ?? []) {
@@ -961,7 +971,16 @@ if (store.theme !== 'dark') store.theme = 'light';
 applyTheme();
 setSoundEnabled(store.sound);
 if (![1, 2, TOP_SPEED].includes(store.speed)) store.speed = 1;
-if (previewLevel) startLevel(previewLevel);
+let drawable = true;
+try {
+  void renderer.stage;
+} catch (error) {
+  drawable = false;
+  explainBlankScreen(error);
+}
+if (!drawable) {
+  // Leave the saved game exactly as it is.
+} else if (previewLevel) startLevel(previewLevel);
 else {
   if (!resumeSavedBoard()) startLevel(store.number);
   screens.openHome();
