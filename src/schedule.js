@@ -5,7 +5,7 @@ import { createRng, mixSeed } from './rng.js';
 export const FIRST_SEEN = { outline: 6, belt: 8, streets: 12, garden: 16, lanes: 19, carousel: 27, train: 34, belts: 41, lift: 49 };
 // Kinds that are planned for but not in the game yet. Their levels borrow another kind until then, so that nothing else
 // moves when they come.
-export const COMING = ['carousel', 'train', 'belts', 'lift'];
+export const COMING = [];
 // The calm levels go through these one after the other.
 export const PICTURES = ['heart', 'star', 'tree', 'cat', 'fish', 'clover', 'house', 'bear', 'crown', 'diamond', 'mushroom', 'butterfly'];
 

@@ -20,6 +20,8 @@ const BAY_SCALE = 4.75;
 const ROOF = 6.1;
 // Design units per second, measured on screen so that every level's belt looks equally unhurried.
 const BELT_SPEED = 28.5;
+// One turn of the round table, in milliseconds: about half as fast as the ring of passengers.
+const TABLE_TIME = 12500;
 const HIDDEN_COLOR = -1;
 const TUNNEL_TURN = 0;
 const ROW_GAP = 20.5;
@@ -291,6 +293,11 @@ export class Renderer {
     const car = this.level.cars[id];
     const place = this.motion?.placeOf(id);
     if (place) return { ...car, ...place };
+    if (car.carousel) {
+      const angle = car.seat + this.tableTurn(beltTime);
+      const { seat } = this.level.lot;
+      return { ...car, x: Math.cos((angle * Math.PI) / 180) * seat, y: Math.sin((angle * Math.PI) / 180) * seat, angle };
+    }
     return car.belt ? { ...car, x: this.beltPlace(car, beltTime).x } : car;
   }
 
@@ -302,9 +309,8 @@ export class Renderer {
     return ((beltTime / 1000) * BELT_SPEED * this.u) / this.scale;
   }
 
-  // The round table's rim goes about as fast as a belt.
   tableTurn(beltTime) {
-    return ((this.beltShift(beltTime) / this.level.lot.seat) * 180) / Math.PI;
+    return ((beltTime / TABLE_TIME) % 1) * 360;
   }
 
   // Where the belt has carried a bus to, in car park units, or null while it is inside a tunnel.
@@ -322,13 +328,16 @@ export class Renderer {
 
   carPose(id, beltTime) {
     const car = this.level.cars[id];
-    if (car.carousel) {
-      const angle = car.seat + this.tableTurn(beltTime);
-      const { seat } = this.level.lot;
-      return this.lotPose({ x: Math.cos((angle * Math.PI) / 180) * seat, y: Math.sin((angle * Math.PI) / 180) * seat, angle });
+    if (car.belt) return this.beltPose(car, beltTime);
+    const place = this.placeOf(id, beltTime);
+    const pose = this.lotPose(place);
+    if (car.layer !== undefined) {
+      const { z = 2.2, near = 1, light = 1, hidden = false } = place;
+      return { ...pose, z: z * this.scale, scale: this.scale * near, light, hidden };
     }
-    if (car.layer !== undefined) return { ...this.lotPose(car), z: 2.2 * this.scale };
-    return car.belt ? this.beltPose(car, beltTime) : this.lotPose(this.placeOf(id, beltTime));
+    // A bus of the long line follows it to its front before it goes its own way.
+    if (car.train && this.motion) pose.way = this.motion.wayOut(id).map(([x, y]) => ({ x: this.originX + x * this.scale, y: this.originY + y * this.scale * GROUND }));
+    return pose;
   }
 
   // Whether a spot belongs to a bay, with a bus on it or not.
@@ -351,6 +360,7 @@ export class Renderer {
   driveRoute(start, slotIndex, slotCount) {
     const target = this.slotPose(slotIndex, slotCount);
     if (start.street) return this.streetRoute(start, target);
+    if (start.way?.length) return [{ x: start.x, y: start.y }, ...start.way.slice(0, -1), ...this.driveRoute({ ...start.way.at(-1), heading: groundHeading(0, -1) }, slotIndex, slotCount)];
     const edges = this.around;
     const dx = Math.cos(start.heading);
     const dy = Math.sin(start.heading) * GROUND;
@@ -565,7 +575,7 @@ export class Renderer {
     const { level } = game;
     const look = (id) => (game.revealed[id] ? game.colors[id] : HIDDEN_COLOR);
     for (const belt of level.lot?.belts ?? (level.belt ? [level.belt] : [])) this.drawBelt(belt);
-    if (level.lot) drawLot(this, { turn: level.lot.kind === 'carousel' ? this.tableTurn(scene.beltTime) : 0, sunk: scene.sunk ?? 0 });
+    if (level.lot) drawLot(this, { turn: level.lot.kind === 'carousel' ? this.tableTurn(scene.beltTime) : 0, sunk: this.motion?.sunk ?? 0, coming: this.motion?.nextLoad().map((id) => PALETTE[game.colors[id]].bus) ?? [] });
 
     level.garages.forEach((garage, i) => {
       const pose = this.lotPose(garage);
@@ -599,10 +609,10 @@ export class Renderer {
       const lift = called ? (0.5 + 0.5 * Math.sin(time / 170 + (scene.picking ? id : 0))) : 0;
       pose.z = (pose.z ?? 0) + lift * 2 * this.scale;
       const pop = scene.pops?.get(id);
-      this.drawCar(car.type, look(id), pose, { arrow: !pose.inside, light: (1 + lift * 0.16) * (1 - 0.6 * (pose.depth ?? 0)), shadow: !pose.inside, grow: pop === undefined ? 1 : 1 + 0.16 * Math.sin(Math.min(1, pop / 260) * Math.PI) });
+      this.drawCar(car.type, look(id), pose, { arrow: !pose.inside, light: (pose.light ?? 1) * (1 + lift * 0.16) * (1 - 0.6 * (pose.depth ?? 0)), shadow: !pose.inside, grow: pop === undefined ? 1 : 1 + 0.16 * Math.sin(Math.min(1, pop / 260) * Math.PI) });
       if (waiting && !pose.inside) {
         const r = 2.5 * this.scale;
-        stage.drawPicture('top', stage.picture(`noted|${r.toFixed(1)}`, r * 2 + 6, r * 2 + 6, (ctx) => paintNoted(ctx, r)), pose.x + 2.6 * this.scale, pose.y - pose.z * RISE - CAR_TYPES[car.type].length * 0.4 * this.scale * GROUND - ROOF * RISE * this.scale);
+        stage.drawPicture('top', stage.picture(`noted|${r.toFixed(1)}`, r * 2 + 6, r * 2 + 6, (ctx) => paintNoted(ctx, r)), pose.x + (Math.cos(pose.heading) * CAR_TYPES[car.type].length * 0.4 - Math.sin(pose.heading) * 2.6) * this.scale, pose.y - pose.z * RISE + (Math.sin(pose.heading) * CAR_TYPES[car.type].length * 0.4 + Math.cos(pose.heading) * 2.6) * this.scale * GROUND - ROOF * RISE * this.scale);
       }
       if (!game.revealed[id]) {
         const s = 5 * this.scale;

@@ -122,6 +122,9 @@ export function planLanes(rng, spec) {
   return { lot: { kind: 'lanes', xs: queues.map((_, i) => round((i - (lanes - 1) / 2) * pitch)), pitch, gap: 3.2 }, areas: [], lanes: queues };
 }
 
+// What is carried round needs a little room to spare, because it passes a gap without stopping.
+const wider = (corridor, by) => ({ ...corridor, hw: corridor.hw + by / 2 });
+
 // A round table that never stops turning. The buses on it look outwards.
 export function planCarousel(rng, spec, sizeFor) {
   const seats = spec.cars < 26 ? 8 : 10;
@@ -139,7 +142,7 @@ export function planCarousel(rng, spec, sizeFor) {
   return {
     lot: { kind: 'carousel', radius, seat: round(inner + CAR_TYPES.m.length / 2 + 0.4), seats },
     areas: [{ left: -width, right: width, top: -height, bottom: height, share: 1, home: 0, fill: true, fits: outside }],
-    walls, riders: riders.map((r) => ({ ...r, ...at(r.seat) })), columns: curve(120, (t) => exitCorridor(at(t * 360))),
+    walls, riders: riders.map((r) => ({ ...r, ...at(r.seat) })), columns: curve(120, (t) => wider(exitCorridor(at(t * 360)), 1)),
   };
 }
 
@@ -152,11 +155,16 @@ export function planLift(rng, spec, sizeFor) {
   const rest = spec.cars - each * layers;
   const taken = (w * 2 + 6) * (h * 2 + 6);
   const width = 42;
-  const height = Math.max(h + 16, (sizeFor(rest) * 1.42 + taken) / 4 / width);
-  const outside = (left, top, right, bottom) => left > w + 3 || right < -w - 3 || top > h + 3.6 || bottom < -h - 3.6;
+  const height = Math.max(h + 20, (sizeFor(rest) * 1.62 + taken) / 4 / width);
+  // Two openings lead away from the platform, one up and one to a side, so that it is in play from the start.
+  const gateX = (rng.next() * 2 - 1) * (w - 7);
+  const gateY = (rng.next() * 2 - 1) * (h - 7);
+  const side = rng.chance(0.5) ? 1 : -1;
+  const blocksGate = (left, top, right, bottom) => (bottom < 0 && left < gateX + 4.4 && right > gateX - 4.4) || ((side > 0 ? left > w : right < -w) && top < gateY + 4.6 && bottom > gateY - 4.6);
+  const outside = (left, top, right, bottom) => !blocksGate(left, top, right, bottom) && (left > w + 3 || right < -w - 3 || top > h + 7 || bottom < -h - 3.6);
   return {
     lot: { kind: 'lift', w, h, layers }, each,
-    deck: { left: -w + 0.8, right: w - 0.8, top: -h + 0.8, bottom: h - 0.8, share: 1, home: 0, fill: true },
+    deck: { left: -w + 0.8, right: w - 0.8, top: -h + 0.8, bottom: h - 0.8, share: 1, home: -h + 0.8, anchor: -1, fill: true },
     areas: [{ left: -width, right: width, top: -height, bottom: height, share: 1, home: 0, fill: true, fits: outside }],
     walls: [box(0, 0, 0, w * 2 + 2, h * 2 + 2)],
   };
@@ -170,7 +178,7 @@ export function planBelts(rng, spec, sizeFor, _, { pitch, tunnel, hidden, height
   const slots = Math.ceil((reach * 2 + hidden * 2) / pitch);
   const y = height / 2 + 0.6;
   const width = Math.max(outer * 0.92, 40);
-  const tall = (share) => Math.max(20, (sizeFor(rest * share) * 1.25) / width / 2);
+  const tall = (share) => Math.max(20, (sizeFor(rest * share) * 1.5) / width / 2);
   const near = height + 5;
   const belts = [-1, 1].map((side) => ({ y: side * y, reach, outer: round(outer), slots, way: -side }));
   const riders = [-1, 1].flatMap((side, line) => rng.shuffle(Array.from({ length: slots }, (_a, i) => i)).slice(0, slots - 1).map((slot) => ({
@@ -178,7 +186,7 @@ export function planBelts(rng, spec, sizeFor, _, { pitch, tunnel, hidden, height
   const edge = reach - CAR_WIDTH / 2;
   const columns = [-1, 1].map((side) => {
     const list = [];
-    for (let x = -edge; x <= edge + 0.01; x += 0.5) list.push(exitCorridor({ x, y: side * y, angle: side < 0 ? 270 : 90, type: 'm' }));
+    for (let x = -edge; x <= edge + 0.01; x += 0.5) list.push(wider(exitCorridor({ x, y: side * y, angle: side < 0 ? 270 : 90, type: 'm' }), 0.4));
     return list;
   });
   const clear = (left, _t, right, bottomOrTop) => Math.max(right, -left) < reach - 6 || bottomOrTop > 9;
@@ -192,17 +200,20 @@ export function planBelts(rng, spec, sizeFor, _, { pitch, tunnel, hidden, height
 }
 
 // One long line of buses round the block. The first can always leave, the others roll on and the end of the line opens up.
-export function planTrain(rng, spec, sizeFor, side = 1) {
+export function planTrain(rng, spec, sizeFor) {
+  const side = rng.chance(0.5) ? 1 : -1;
   const count = Math.round(spec.cars * 0.34);
   const rest = spec.cars - count;
   const width = Math.min(42, Math.max(24, Math.sqrt((sizeFor(rest) * 1.3) / 4 / 1.15)));
   const height = (sizeFor(rest) * 1.3) / 4 / width;
   const [x, y] = [width + 9, height + 10];
-  const corner = 13;
+  const corner = 16;
   // From the head of the line backwards.
   const lane = roundedLine([[x * side, -y + 2], [x * side, y], [-x * side, y], [-x * side, -y + 2]], corner);
   return {
-    lot: { kind: 'train', lane: lane.map(({ x: a, y: b }) => [round(a), round(b)]), gap: 2.6 }, count,
+    lot: { kind: 'train', lane: lane.map(({ x: a, y: b }) => [round(a), round(b)]), gap: 3 }, count,
+    // The line has to fit on its lane, down to the last bus.
+    room: 4 * y - 4 + 2 * x - 2 * (2 - Math.PI / 2) * corner - 1,
     areas: [{ left: -width, right: width, top: -height, bottom: height, share: 1, home: 0, fill: true }],
   };
 }
@@ -240,13 +251,28 @@ export function placeOnLine(line, at) {
 }
 
 // Where everybody on the train stands: each one looks along the chord between its axles, so it swings round the bends.
+export function poseOnLine(line, nose, length) {
+  const front = placeOnLine(line, nose + length * 0.2);
+  const back = placeOnLine(line, nose + length * 0.8);
+  return { x: round((front.x + back.x) / 2), y: round((front.y + back.y) / 2), angle: round((Math.atan2(front.y - back.y, front.x - back.x) * 180) / Math.PI) };
+}
+
+// The corners of a line from `at` units along it back to its start.
+export function lineAhead(line, at) {
+  const points = [];
+  let done = 0;
+  for (let i = 1; i < line.length && done < at; i++) {
+    points.push(line[i - 1]);
+    done += Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
+  }
+  return points.reverse();
+}
+
 export function trainPoses(lot, types) {
   let at = 0;
   return types.map((type) => {
     const { length } = CAR_TYPES[type];
-    const front = placeOnLine(lot.lane, at + length * 0.2);
-    const back = placeOnLine(lot.lane, at + length * 0.8);
-    const pose = { x: round((front.x + back.x) / 2), y: round((front.y + back.y) / 2), angle: round((Math.atan2(front.y - back.y, front.x - back.x) * 180) / Math.PI), type, from: at };
+    const pose = { ...poseOnLine(lot.lane, at, length), type };
     at += length + lot.gap;
     return pose;
   });

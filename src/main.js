@@ -344,21 +344,26 @@ function closeDialog() {
 }
 
 // What stands in the way of a bus on the conveyor belt at the spot it has reached.
-function beltObstacles(car, x) {
-  const corridor = exitCorridor({ ...car, x });
-  const cars = game.level.cars.flatMap((other, id) => (!other.belt && game.status[id] === STATUS.LOT && overlaps(corridor, carBox(other)) ? [id] : []));
+function obstaclesOf(place) {
+  const corridor = exitCorridor(place);
+  const cars = game.level.cars.flatMap((other, id) => (!other.belt && game.status[id] === STATUS.LOT && !other.carousel && overlaps(corridor, carBox(other)) ? [id] : []));
   return { cars, clear: !cars.length && !game.level.garages.some((garage) => overlaps(corridor, garageBox(garage))) };
 }
 
-function beltIsClear(car, ahead = 0) {
-  const { x, inside } = renderer.beltPlace(car, scene.beltTime + ahead);
-  return !inside && beltObstacles(car, x).clear;
+// Whether a bus that is carried round, or waits for something that moves, can go at this very moment.
+function wayIsClear(id, ago = 0) {
+  const car = game.level.cars[id];
+  const place = renderer.placeOf(id, scene.beltTime - ago);
+  if (!isCarried(car)) return !scene.motion.isInTheWay(id, exitCorridor(car));
+  return !(car.belt && renderer.beltPlace(car, scene.beltTime - ago).inside) && obstaclesOf(place).clear;
 }
+
+const isCarried = (car) => Boolean(car.belt || car.carousel);
 
 function tapCar(id) {
   const car = game.level.cars[id];
   const airlift = scene.picking;
-  if (car.belt && !airlift && !game.isBlocked(id) && (scene.beltCalls.includes(id) || (game.hasFreeSlot() && !beltIsClear(car)))) return callFromBelt(id);
+  if (!airlift && !game.isBlocked(id) && (scene.beltCalls.includes(id) || (game.hasFreeSlot() && !wayIsClear(id)))) return callFromBelt(id);
   sendCar(id, airlift);
 }
 
@@ -369,18 +374,24 @@ function callFromBelt(id) {
   if (waiting >= 0) scene.beltCalls.splice(waiting, 1);
   else {
     scene.beltCalls.push(id);
-    if (!scene.toldBelt) toast('記住了，轉到空的地方會自己開走');
+    if (!scene.toldBelt) toast(isCarried(game.level.cars[id]) ? '記住了，轉到空的地方會自己開走' : '記住了，路一空就會自己開走');
     scene.toldBelt = true;
   }
   sounds.board(waiting >= 0 ? 0 : 0.6);
   wake();
 }
 
-function answerBeltCalls() {
+// A gap can pass between two pictures when they come slowly, so the time since the last one is looked at in small steps.
+const LOOK_STEP = 12;
+
+function answerBeltCalls(dt) {
   if (!scene.beltCalls.length) return;
   scene.beltCalls = scene.beltCalls.filter((id) => game.status[id] === STATUS.LOT && !game.isBlocked(id));
   // With every bay taken a bus simply rides on, and tries again on its next time round.
-  const next = game.hasFreeSlot() ? scene.beltCalls.find((id) => beltIsClear(game.level.cars[id])) : undefined;
+  const next = game.hasFreeSlot() ? scene.beltCalls.find((id) => {
+    for (let ago = 0; ago < Math.max(1, dt); ago += LOOK_STEP) if (wayIsClear(id, ago)) return true;
+    return false;
+  }) : undefined;
   if (next !== undefined) sendCar(next, false, true);
 }
 
@@ -433,9 +444,9 @@ function refuse(id, reason) {
   const reach = Math.max(3, Math.min(gap, 60) * renderer.scale);
   scene.bumps.push({ id, reach, t: 0 });
   if (reason === 'blocked' && !calmMotion.matches) {
-    const hit = firstBlocker(here, car.belt ? beltObstacles(car, here.x).cars : car.blockers);
+    const hit = firstBlocker(here, isCarried(car) ? obstaclesOf(here).cars : car.blockers);
     if (hit >= 0) {
-      const heading = (car.angle * Math.PI) / 180;
+      const heading = (here.angle * Math.PI) / 180;
       scene.shoves = scene.shoves.filter((s) => s.id !== hit);
       scene.shoves.push({ id: hit, dx: Math.cos(heading), dy: Math.sin(heading), t: 0, delay: Math.min(420, 180 + reach) / 2 });
     }
@@ -537,6 +548,19 @@ function planRoute(mover) {
 const easeInOut = (t) => t * t * (3 - 2 * t);
 const turnTo = (from, to, share) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * share;
 
+// Buses on the same way line up behind each other. Only whoever set off earlier is waited for, so nobody waits in a circle.
+function someoneAhead(mover) {
+  const { x, y, heading, scale } = mover.pose;
+  const [dx, dy] = [Math.cos(heading), Math.sin(heading)];
+  const lengthOf = (one) => CAR_TYPES[game.level.cars[one.id].type].length * one.pose.scale;
+  return scene.movers.some((other) => {
+    if (other === mover || other.airlift || other.age <= mover.age || Math.cos(other.pose.heading - heading) < 0.94) return false;
+    const [ox, oy] = [other.pose.x - x, (other.pose.y - y) / GROUND];
+    const along = ox * dx + oy * dy;
+    return along > 0 && along < (lengthOf(mover) + lengthOf(other)) / 2 + 1.5 * scale && Math.abs(oy * dx - ox * dy) < 5 * scale;
+  });
+}
+
 function advanceMover(mover, dt) {
   const { u } = renderer;
   if (mover.slotCount !== game.slots.length) planRoute(mover);
@@ -560,7 +584,7 @@ function advanceMover(mover, dt) {
   const launch = Math.min(1, 0.45 + (0.55 * mover.age) / LAUNCH_TIME);
   const brake = Math.max(0.3, Math.min(1, (mover.total - mover.travelled) / (BRAKE_DISTANCE * u)) ** 0.6);
   const before = mover.travelled;
-  mover.travelled = Math.min(limit, before + dt * DRIVE_SPEED * u * launch * brake);
+  if (!someoneAhead(mover)) mover.travelled = Math.min(limit, before + dt * DRIVE_SPEED * u * launch * brake);
   const { x, y, heading } = pointOn(mover.path, mover.travelled);
   const progress = mover.travelled / mover.total;
   pose.heading = turnTo(pose.heading, heading, Math.min(1, dt / 26));
@@ -718,7 +742,7 @@ function update(dt) {
   scene.time += dt;
   scene.beltTime += dt;
   scene.motion.update(dt);
-  answerBeltCalls();
+  answerBeltCalls(dt);
   scene.movers = scene.movers.filter((mover) => {
     if (!advanceMover(mover, dt)) return true;
     game.arrive(mover.id);

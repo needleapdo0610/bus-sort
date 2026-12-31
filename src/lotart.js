@@ -159,7 +159,7 @@ function plate(ctx, wide, tint, radius) {
 }
 
 // The moving ground under the buses. `turn` is how far the round table has come, `sunk` how deep the platform is.
-export function drawLot(view, { turn = 0, sunk = 0 } = {}) {
+export function drawLot(view, { turn = 0, sunk = 0, coming = [] } = {}) {
   const { stage, scale, theme } = view;
   const { lot } = view.level;
   const tint = PADS[theme] ?? PADS.light;
@@ -199,7 +199,28 @@ export function drawLot(view, { turn = 0, sunk = 0 } = {}) {
     stage.drawShape('hub', x, y, 0, 0, wide * scale, long * scale, Math.min(wide, 1.3) * scale, [1, 1, 1]);
   }
   if (lot.kind === 'lift') {
-    const depth = sunk * 11 * scale;
-    stage.drawShape('platform', x, y, -depth, 0, lot.w * scale, lot.h * scale, scale, [1, 1, 1].map((c) => c * (1 - 0.35 * sunk)));
+    // Going down it gets darker and a little smaller, so that it stays inside its frame.
+    const near = (1 - 0.16 * sunk) * scale;
+    stage.drawShape('platform', x, y, -5.2 * sunk * scale, 0, lot.w * near, lot.h * near, scale, [1, 1, 1].map((c) => c * (1 - 0.62 * sunk)));
+    // The roofs of the next load show in the front edge of the frame.
+    if (coming.length) {
+      const [wide, high, pitch] = [3.7, 2.3, 4.5];
+      const strip = stage.picture(`load|${coming.join()}|${scale.toFixed(2)}`, (coming.length * pitch + 2) * scale, (high + 2) * scale, (ctx) => {
+        ctx.beginPath();
+        ctx.roundRect((-(coming.length * pitch) / 2 - 0.4) * scale, (-high / 2 - 0.8) * scale, (coming.length * pitch + 0.8) * scale, (high + 1.6) * scale, 1.6 * scale);
+        ctx.fillStyle = tint.pit;
+        ctx.fill();
+        coming.forEach((color, i) => {
+          ctx.beginPath();
+          ctx.roundRect((i * pitch - ((coming.length - 1) * pitch) / 2 - wide / 2) * scale, (-high / 2) * scale, wide * scale, high * scale, 0.8 * scale);
+          ctx.fillStyle = color;
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(255,255,255,.75)';
+          ctx.lineWidth = 0.35 * scale;
+          ctx.stroke();
+        });
+      });
+      stage.drawPicture('top', strip, x, y + (lot.h + 1.4) * scale * GROUND);
+    }
   }
 }

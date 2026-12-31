@@ -141,6 +141,44 @@ test('a bus on the belt leaves once any one column is clear', () => {
   assert.ok(drive(game, 2).ok);
 });
 
+test('a bus on the turning table leaves once any one way out is clear, a belt of two only by its own', () => {
+  const riders = [car(0, { carousel: true }), car(1), car(2)];
+  const game = new Game({ ...makeLevel(riders, people([0, SEATS], [1, SEATS], [2, SEATS])), lot: { kind: 'carousel', columns: [[1, 2], [2]] } });
+  assert.equal(drive(game, 0).reason, 'blocked');
+  assert.ok(drive(game, 1).ok);
+  assert.equal(drive(game, 0).reason, 'blocked');
+  assert.ok(drive(game, 2).ok && drive(game, 0).ok && game.isWon());
+  const belts = [{ columns: [[2]] }, { columns: [[3]] }];
+  const pair = new Game({ ...makeLevel([car(0, { belt: true, line: 0 }), car(1, { belt: true, line: 1 }), car(2), car(3)], people([0, SEATS], [1, SEATS], [2, SEATS], [3, SEATS])), lot: { kind: 'belts', belts } });
+  assert.ok(drive(pair, 3).ok);
+  assert.equal(drive(pair, 0).reason, 'blocked');
+  assert.ok(drive(pair, 1).ok && drive(pair, 2).ok && drive(pair, 0).ok && pair.isWon());
+});
+
+test('a bus behind the long line waits until the line is short enough', () => {
+  const step = CAR_TYPES.s.length + 3;
+  const cars = [car(0, { train: true, place: 0 }), car(1, { train: true, place: 1, blockers: [0] }), car(2, { behind: step })];
+  const game = new Game({ ...makeLevel(cars, people([0, SEATS], [1, SEATS], [2, SEATS])), lot: { kind: 'train', gap: 3 } });
+  assert.equal(drive(game, 2).reason, 'blocked');
+  assert.equal(drive(game, 1).reason, 'blocked');
+  assert.ok(drive(game, 0).ok && drive(game, 2).ok && drive(game, 1).ok && game.isWon());
+});
+
+test('an empty platform brings up the next load, also on a board that was saved in between', () => {
+  const cars = [car(0, { layer: 0 }), car(1, { layer: 1 }), car(2, { layer: 1 }), car(3, { layer: 2 }), car(4)];
+  const level = { ...makeLevel(cars, people([0, SEATS], [1, SEATS], [2, SEATS], [3, SEATS], [4, SEATS])), lot: { kind: 'lift', layers: 3 } };
+  let game = new Game(level);
+  assert.deepEqual(game.status, [STATUS.LOT, STATUS.HIDDEN, STATUS.HIDDEN, STATUS.HIDDEN, STATUS.LOT]);
+  assert.ok(!drive(game, 1).ok && drive(game, 0).ok);
+  assert.deepEqual(game.status.slice(1), [STATUS.LOT, STATUS.LOT, STATUS.HIDDEN, STATUS.LOT]);
+  assert.ok(drive(game, 2).ok);
+  game = new Game(level, game.snapshot());
+  assert.equal(game.status[3], STATUS.HIDDEN);
+  assert.ok(drive(game, 1).ok);
+  assert.equal(game.status[3], STATUS.LOT);
+  assert.ok(drive(game, 3).ok && drive(game, 4).ok && game.isWon());
+});
+
 test('a board saved with the bigger ring keeps every passenger in order', () => {
   const OLD = 30 * LANES;
   const queue = Array.from({ length: 200 }, (_, i) => (i * 7) % 5);

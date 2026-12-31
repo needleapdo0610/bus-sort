@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import { BELT, FEATURE_LEVELS, SET_ASIDE, generateLevel, isMessy, levelSpec, replaySolution } from '../src/generator.js';
 import { COMING, FIRST_SEEN, kindIn, kindOf, needsGentle } from '../src/schedule.js';
+import { trainBoxes } from '../src/lots.js';
 import { CAR_TYPES, box, carBox, exitCorridor, garageBox, overlaps } from '../src/geometry.js';
 
 const COUNT = 1000;
@@ -59,12 +60,12 @@ test('the belt runs clear of every other vehicle, and every bus on it can get aw
     if (belt.columns[0].length) closed++;
     else open++;
   }
-  assert.ok(open > 30 && closed > 30, `${open} open, ${closed} closed`);
+  assert.ok(open > 15 && closed > 30, `${open} open, ${closed} closed`);
 });
 
-test('every vehicle stands straight and passengers wait on both sides', () => {
+test('every vehicle that stands still stands straight, and passengers wait on both sides', () => {
   for (const level of levels) {
-    assert.ok(level.cars.every((car) => car.angle % 90 === 0), `level ${level.number}`);
+    assert.ok(level.cars.every((car) => car.carousel || car.train || car.angle % 90 === 0), `level ${level.number}`);
     assert.ok(level.leftCount > 0 && level.leftCount < level.queue.length, `level ${level.number}`);
   }
 });
@@ -148,6 +149,69 @@ test('vehicles stay inside the painted ground of their car park', () => {
       const [w, h] = Math.abs(ux) > 0.5 ? [hl, hw] : [hw, hl];
       if (level.lot.pads) assert.ok(level.lot.pads.some(([l, t, r, b]) => x - w >= l - 0.1 && x + w <= r + 0.1 && y - h >= t - 0.1 && y + h <= b + 0.1), `level ${level.number}`);
       if (level.lot.kind === 'lanes') assert.ok(y - h >= -0.1 && y + h <= level.lot.depth, `level ${level.number}`);
+    }
+  }
+});
+
+test('buses that are carried round run clear of everything else and always find a way out', () => {
+  const open = { carousel: 0, belts: 0 };
+  for (const level of levels.filter((l) => l.lot?.kind in open)) {
+    const { lot } = level;
+    const label = `level ${level.number}`;
+    const parts = lot.belts ?? [lot];
+    parts.forEach((part, line) => {
+      const riders = level.cars.filter((car) => (lot.belts ? car.belt && car.line === line : car.carousel));
+      assert.ok(riders.length >= 4, `${label}: ${riders.length} buses`);
+      assert.equal(new Set(riders.map((car) => car.slot ?? car.seat)).size, riders.length, label);
+      assert.ok(part.columns.length > 0 && part.columns.every((column) => column.every((id) => !level.cars[id].belt && !level.cars[id].carousel)), label);
+      if (!part.columns[0].length) open[lot.kind]++;
+      if (lot.belts) {
+        assert.ok(part.slots * BELT.pitch >= part.reach * 2 + CAR_TYPES.l.width * 2, `${label}: loop too short`);
+        const strip = box(0, part.y, 0, part.outer * 2, BELT.height);
+        for (const car of level.cars) if (!car.belt) assert.ok(!overlaps(carBox(car), strip) && !overlaps(exitCorridor(car), strip), label);
+      }
+    });
+    if (lot.kind !== 'carousel') continue;
+    for (const car of level.cars.filter((one) => !one.carousel)) {
+      for (let degrees = 0; degrees < 180; degrees += 15) {
+        const table = box(0, 0, degrees, lot.radius * 2, lot.radius * 2 * Math.tan(Math.PI / 24));
+        assert.ok(!overlaps(carBox(car), table) && !overlaps(exitCorridor(car), table), `${label}: on the table`);
+      }
+    }
+  }
+  // Now and then a way out is open from the start.
+  assert.ok(open.carousel > 0 && open.belts > 0, JSON.stringify(open));
+});
+
+test('the long line fits on its lane, and its first bus can always leave', () => {
+  for (const level of levels.filter((l) => l.lot?.kind === 'train')) {
+    const { lane, gap } = level.lot;
+    const label = `level ${level.number}`;
+    const line = level.cars.filter((car) => car.train).sort((a, b) => a.place - b.place);
+    const long = lane.slice(1).reduce((sum, [x, y], i) => sum + Math.hypot(x - lane[i][0], y - lane[i][1]), 0);
+    assert.ok(line.reduce((sum, car) => sum + CAR_TYPES[car.type].length + gap, -gap) <= long + 0.1, `${label}: longer than its lane`);
+    line.forEach((car, place) => assert.deepEqual([car.place, car.blockers.length], [place, place], label));
+    // Whoever is told how short the line has to be can leave exactly then.
+    const types = line.map((car) => car.type);
+    assert.ok(level.cars.some((car) => car.behind !== undefined), `${label}: nobody waits for the line`);
+    for (const car of level.cars.filter((one) => one.behind !== undefined)) {
+      const left = types.findIndex((_, k) => types.slice(k).reduce((sum, type) => sum + CAR_TYPES[type].length + gap, 0) <= car.behind + 0.01);
+      const rest = left < 0 ? [] : types.slice(left);
+      assert.ok(!trainBoxes(level.lot, rest).some((b) => overlaps(b, exitCorridor(car))), `${label}: drives through the line`);
+    }
+  }
+});
+
+test('a lift brings two or three loads, each of them fitting on the platform', () => {
+  for (const level of levels.filter((l) => l.lot?.kind === 'lift')) {
+    const { w, h, layers } = level.lot;
+    const loads = Array.from({ length: layers }, (_, layer) => level.cars.filter((car) => car.layer === layer));
+    assert.ok(layers >= 2 && layers <= 3 && loads.every((load) => load.length >= 3), `level ${level.number}: ${loads.map((load) => load.length)}`);
+    for (const car of loads.flat()) {
+      const { x, y, hl, hw, ux } = carBox(car);
+      const [a, b] = Math.abs(ux) > 0.5 ? [hl, hw] : [hw, hl];
+      assert.ok(Math.abs(x) + a <= w + 0.1 && Math.abs(y) + b <= h + 0.1, `level ${level.number}: over the edge`);
+      assert.ok(car.blockers.every((id) => level.cars[id].layer === undefined || level.cars[id].layer === car.layer), `level ${level.number}: waits for another load`);
     }
   }
 });

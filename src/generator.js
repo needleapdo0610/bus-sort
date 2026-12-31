@@ -228,6 +228,8 @@ function placeCars(rng, spec, { areas, belt }, garages, count) {
     const [midX, midY] = area.fill ? [(area.left + area.right) / 2, area.anchor ? area.home : (area.top + area.bottom) / 2] : [0, area.home];
     const seedX = [0, rng.next() * 6 - 3, (rng.next() * 2 - 1) * spanX * 0.7];
     const seeds = area.fill ? Array.from({ length: 40 }, () => [midX + (rng.next() * 2 - 1) * spanX * 0.8, midY + (rng.next() * 2 - 1) * spanY * 0.8]) : [];
+    // A block that leans on something starts right at that edge.
+    const seedAt = (y, h) => (area.anchor ? area.home - (area.anchor * h) / 2 : y);
     const placed = [];
     for (let i = 0; i < target; i++) {
       const wanted = pickType(rng, spec.typeWeights);
@@ -252,7 +254,7 @@ function placeCars(rng, spec, { areas, belt }, garages, count) {
         const [w, h] = upright ? [CAR_WIDTH, length] : [length, CAR_WIDTH];
         const start = area.home > 0 ? area.home : area.home < 0 ? area.home - h : -h / 2;
         if (!area.fill) for (const x of seedX) consider(x - w / 2, start, w, h, upright);
-        else if (!placed.length) for (const [x, y] of seeds) consider(x - w / 2, y - h / 2, w, h, upright);
+        else if (!placed.length) for (const [x, y] of seeds) consider(x - w / 2, seedAt(y, h) - h / 2, w, h, upright);
         if (lane !== null && index === 0) {
           consider(lane - CAR_WIDTH / 2 - 1.5 - w, start, w, h, upright);
           consider(lane + CAR_WIDTH / 2 + 1.5, start, w, h, upright);
@@ -488,7 +490,12 @@ function buildKind(spec, rng) {
   if (areas.length) items.push(...placeCars(rng, plainSpec, { areas, belt: null }, [], plainCount).map((car) => ({ car })));
   const layers = deck ? Array.from({ length: lot.layers }, (_, layer) => placeCars(rng, spec, { areas: [deck], belt: null }, [], plan.each).map((car) => ({ car: { ...car, layer } }))) : [];
   if (lanes) for (let i = 0; i < spec.cars; i++) lanes[i % lanes.length].push(pickType(rng, spec.typeWeights));
-  const train = Array.from({ length: plan.count ?? 0 }, () => pickType(rng, spec.typeWeights));
+  const train = [];
+  for (let i = 0, room = plan.room; i < (plan.count ?? 0); i++) {
+    const type = pickType(rng, spec.typeWeights);
+    if ((room -= CAR_TYPES[type].length + lot.gap) < 0) break;
+    train.push(type);
+  }
 
   const headingsOf = (car) => [car, { ...car, angle: (car.angle + 180) % 360 }].flatMap((pose) => {
     const street = streetAhead?.(pose);
