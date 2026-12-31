@@ -3,13 +3,42 @@
 export const GROUND = 0.78;
 export const RISE = 0.626;
 
+// How a passenger walks. One round of `step` (0 to 1) is a left and a right step; `stride` is how far a foot reaches out in
+// front and behind, in units of the passenger. A foot stands on the ground for the first STAND of its round and goes back
+// evenly, so that it stays where it is while the passenger moves on; then it swings to the front again.
+export const HIP = 11;
+export const SHOULDER = 18.5;
+export const STAND = 0.36;
+// A vertex says which limb it belongs to in its paint: 2 and 3 are the legs, 4 and 5 the arms.
+export const LIMB = { LEG: 2, ARM: 4 };
+const PI = Math.PI.toFixed(6);
+
 const SHAPE_VERTEX = `
 attribute vec3 p; attribute vec3 n; attribute vec4 c;
-attribute vec4 a; attribute vec4 b; attribute vec4 d;
+attribute vec4 a; attribute vec4 b; attribute vec4 d; attribute vec2 w;
 uniform vec4 screen; uniform vec2 span;
 varying vec3 vColor; varying vec3 vNormal; varying float vAlpha;
 void main() {
-  vec3 q = p * b.xyz;
+  vec3 o = p, e = n;
+  if (w.y > 0.0) {
+    float effort = min(1.0, w.y / 3.0);
+    if (c.a > 1.5) {
+      float limb = floor(c.a + 0.5);
+      float t = fract(w.x + 0.5 * mod(limb, 2.0));
+      float leg = 1.0 - step(3.5, limb);
+      float back = max(0.0, (t - ${STAND}) / ${1 - STAND});
+      float reach = t < ${STAND} ? 1.0 - t * ${(2 / STAND).toFixed(4)} : -cos(back * ${PI});
+      float turn = leg > 0.5 ? asin(clamp(reach * w.y / ${HIP.toFixed(1)}, -0.95, 0.95)) : -1.25 * effort * cos((t + 0.1) * 2.0 * ${PI});
+      float joint = mix(${SHOULDER}, ${HIP.toFixed(1)}, leg);
+      float z = (o.z - joint) * (1.0 - 0.3 * leg * effort * sin(back * ${PI}));
+      float s = sin(turn), k = cos(turn);
+      o = vec3(o.x * k - z * s, o.y, joint + o.x * s + z * k);
+      e = vec3(e.x * k - e.z * s, e.y, e.x * s + e.z * k);
+    }
+    o.y += effort * 0.045 * o.z * cos((w.x - ${STAND / 2}) * 2.0 * ${PI});
+    o.z -= effort * 0.7 * cos((w.x - ${STAND / 2}) * 4.0 * ${PI});
+  }
+  vec3 q = o * b.xyz;
   q.x += b.w * q.z;
   float s = sin(a.w), k = cos(a.w);
   vec2 g = vec2(q.x * k - q.y * s, q.x * s + q.y * k);
@@ -18,9 +47,9 @@ void main() {
   float y = a.y + g.y * ${GROUND} - up * ${RISE};
   float near = (a.y / ${GROUND} + g.y) * ${RISE} + up * ${GROUND};
   gl_Position = vec4(x * screen.x - 1.0, 1.0 - y * screen.y, 1.0 - 2.0 * (near - span.x) / span.y, 1.0);
-  vec3 m = n / b.xyz;
+  vec3 m = e / b.xyz;
   vNormal = vec3(m.x * k - m.y * s, m.x * s + m.y * k, m.z);
-  vColor = mix(c.rgb, c.rgb * d.rgb, c.a);
+  vColor = mix(c.rgb, c.rgb * d.rgb, min(1.0, c.a));
   vAlpha = d.a;
 }`;
 const SHAPE_FRAGMENT = `
@@ -61,7 +90,28 @@ void main() {
   gl_FragColor = texture2D(image, vUv) * vTint.x * vec4(vec3(vTint.y), 1.0);
 }`;
 
-const FLOATS = 12;
+// The same walk worked out in JavaScript, for one point (or, with `turnOnly`, one direction) of a limb.
+export function walkPoint([x, y, z], paint, step, stride, turnOnly = false) {
+  if (!(stride > 0)) return [x, y, z];
+  const effort = Math.min(1, stride / 3);
+  if (paint > 1.5) {
+    const t = (step + (paint % 2) / 2) % 1;
+    const leg = paint < LIMB.ARM;
+    const back = Math.max(0, (t - STAND) / (1 - STAND));
+    const reach = t < STAND ? 1 - (2 * t) / STAND : -Math.cos(back * Math.PI);
+    const turn = leg ? Math.asin(Math.max(-0.95, Math.min(0.95, (reach * stride) / HIP))) : -1.25 * effort * Math.cos((t + 0.1) * 2 * Math.PI);
+    const [s, k] = [Math.sin(turn), Math.cos(turn)];
+    if (turnOnly) return [x * k - z * s, y, x * s + z * k];
+    const joint = leg ? HIP : SHOULDER;
+    const down = (z - joint) * (leg ? 1 - 0.3 * effort * Math.sin(back * Math.PI) : 1);
+    [x, z] = [x * k - down * s, joint + x * s + down * k];
+  }
+  if (turnOnly) return [x, y, z];
+  y += effort * 0.045 * z * Math.cos((step - STAND / 2) * 2 * Math.PI);
+  return [x, y, z - effort * 0.7 * Math.cos((step - STAND / 2) * 4 * Math.PI)];
+}
+
+const FLOATS = 14;
 
 function buildProgram(gl, vertex, fragment, names) {
   const program = gl.createProgram();
@@ -120,7 +170,7 @@ export class Stage {
   prepare() {
     const { gl } = this;
     this.instancing = gl.getExtension('ANGLE_instanced_arrays');
-    this.shapeProgram = buildProgram(gl, SHAPE_VERTEX, SHAPE_FRAGMENT, ['p', 'n', 'c', 'a', 'b', 'd']);
+    this.shapeProgram = buildProgram(gl, SHAPE_VERTEX, SHAPE_FRAGMENT, ['p', 'n', 'c', 'a', 'b', 'd', 'w']);
     this.pictureProgram = buildProgram(gl, PICTURE_VERTEX, PICTURE_FRAGMENT, ['p', '', '', 'a', 'b', 'd'].map((name, i) => name || `unused${i}`));
     this.where = {
       shapeScreen: gl.getUniformLocation(this.shapeProgram, 'screen'), span: gl.getUniformLocation(this.shapeProgram, 'span'),
@@ -211,20 +261,20 @@ export class Stage {
 
   // `flat` lays the picture on the ground, seen at the camera's angle.
   drawPicture(layer, entry, x, y, { scaleX = 1, scaleY = scaleX, turn = 0, alpha = 1, light = 1, flat = false } = {}) {
-    this.layers[layer].batch.add(x, y, entry.width * scaleX, entry.height * scaleY, entry.u, entry.v, entry.du, turn + (flat ? 20 : 0), alpha, light, 0, entry.dv);
+    this.layers[layer].batch.add(x, y, entry.width * scaleX, entry.height * scaleY, entry.u, entry.v, entry.du, turn + (flat ? 20 : 0), alpha, light, 0, entry.dv, 0, 0);
   }
 
-  drawShape(name, x, y, z, heading, sx, sy, sz, color, { tilt = 0, alpha = 1 } = {}) {
-    this.meshes[name].batch.add(x, y, z, heading, sx, sy, sz, tilt, color[0], color[1], color[2], alpha);
+  drawShape(name, x, y, z, heading, sx, sy, sz, color, { tilt = 0, alpha = 1, step = 0, stride = 0 } = {}) {
+    this.meshes[name].batch.add(x, y, z, heading, sx, sy, sz, tilt, color[0], color[1], color[2], alpha, step, stride);
   }
 
   instanceAttributes(buffer, batch) {
     const { gl, instancing } = this;
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, batch.data.subarray(0, batch.count * FLOATS), gl.DYNAMIC_DRAW);
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       gl.enableVertexAttribArray(3 + i);
-      gl.vertexAttribPointer(3 + i, 4, gl.FLOAT, false, FLOATS * 4, i * 16);
+      gl.vertexAttribPointer(3 + i, i < 3 ? 4 : 2, gl.FLOAT, false, FLOATS * 4, i * 16);
       instancing.vertexAttribDivisorANGLE(3 + i, 1);
     }
   }

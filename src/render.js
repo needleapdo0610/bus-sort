@@ -3,7 +3,7 @@ import { paintBackdrop } from './backdrop.js';
 import { ENTRY_ROW, LANES, LEFT_ENTRY_ROW, RING_ROWS, STATUS, VIP_SLOT } from './engine.js';
 import { BELT, lotBounds } from './generator.js';
 import { CAR_TYPES, OLD_CAR_SIZES } from './geometry.js';
-import { GROUND, RISE } from './gl.js';
+import { GROUND, RISE, STAND } from './gl.js';
 import { openStage } from './stage.js';
 
 // Sizes and places are written for a screen 588 wide; `u` is how many points one of those takes on this screen.
@@ -171,7 +171,17 @@ export class Renderer {
     const { cx, cy } = this.ring;
     const angle = Math.PI / 2 - (row / RING_ROWS) * Math.PI * 2;
     const r = (73 + 18.6 * lane) * this.u;
-    return { x: cx + Math.cos(angle) * r, y: cy + Math.sin(angle) * r * GROUND };
+    return { x: cx + Math.cos(angle) * r, y: cy + Math.sin(angle) * r * GROUND, heading: angle + Math.PI / 2 };
+  }
+
+  // How far a foot reaches on this lane when one round of steps takes the ring `rows` further: just so far that it doesn't slide.
+  ringStride(lane, rows) {
+    return (this.ringStep(lane) * rows * STAND) / 2 / PERSON / this.u;
+  }
+
+  // From one row to the next, on the ground.
+  ringStep(lane) {
+    return ((73 + 18.6 * lane) * this.u * Math.PI * 2) / RING_ROWS;
   }
 
   // Row 0 is the first one waiting outside the ring.
@@ -183,7 +193,7 @@ export class Renderer {
     const [a, b] = [track[i - 1], track[i]];
     const t = (wanted - a.length) / (b.length - a.length);
     const p = { gx: mix(a.gx, b.gx, t), gy: mix(a.gy, b.gy, t), nx: mix(a.nx, b.nx, t), ny: mix(a.ny, b.ny, t) };
-    return place(p, (side === 'left' ? -1 : 1) * (lane - (LANES - 1) / 2) * LANE_GAP);
+    return { ...place(p, (side === 'left' ? -1 : 1) * (lane - (LANES - 1) / 2) * LANE_GAP), heading: Math.atan2(a.gy - b.gy, a.gx - b.gx) };
   }
 
   entryRow(side) {
@@ -236,6 +246,15 @@ export class Renderer {
   carPose(id, beltTime) {
     const car = this.level.cars[id];
     return car.belt ? this.beltPose(car, beltTime) : this.lotPose(car);
+  }
+
+  // Whether a spot belongs to a bay, with a bus on it or not.
+  bayAt(game, x, y) {
+    for (let i = VIP_SLOT; i < Math.max(game.slots.length, SLOT_COLUMNS); i++) {
+      const slot = this.slotCenter(i, game.slots.length);
+      if (Math.abs(x - slot.x) < slot.pitch / 2 && Math.abs(y - slot.y) < slot.h / 2 + 4) return true;
+    }
+    return false;
   }
 
   spareSlotAt(game, x, y) {
@@ -339,20 +358,19 @@ export class Renderer {
     this.stage.drawShape(arrow ? `${type}Arrow` : type, pose.x, pose.y, pose.z ?? 0, pose.heading, k * size.length, k * size.width, k * squash, paint.map((c) => c * light), { tilt });
   }
 
-  drawPerson(color, x, y, { z = 0, size = 1, tilt = 0, heading = Math.PI / 2, shadow = true } = {}) {
+  drawPerson(color, x, y, { z = 0, size = 1, tilt = 0, heading = Math.PI / 2, shadow = true, step = 0, stride = 0 } = {}) {
     const k = PERSON * this.u * size;
     const paint = color === HIDDEN_COLOR ? [0.6, 0.64, 0.74] : rgbOf(PALETTE[color].person);
-    if (shadow) this.shadow(x, y + 1.5 * this.u, 27 * this.u * size, 27 * this.u * size, 0, 0.62);
-    this.stage.drawShape('person', x, y, z, heading, k, k, k, paint, { tilt });
+    if (shadow) this.shadow(x, y + 3 * this.u, 27 * this.u * size, 27 * this.u * size, 0, 0.62);
+    this.stage.drawShape('person', x, y + 2 * this.u * size, z, heading, k, k, k, paint, { tilt, step, stride });
   }
 
-  drawCrowd(crowd, time) {
+  drawCrowd(crowd) {
     const { u } = this;
     for (const p of crowd.people) {
       const spread = p.pop;
       if (spread <= 0) continue;
-      const hop = p.moving > 0 ? Math.abs(Math.sin(time / 62 + p.seed)) * 2.6 * u * Math.min(1, p.moving) : 0;
-      this.drawPerson(p.color, p.x, p.y, { z: hop, size: spread, heading: p.heading });
+      this.drawPerson(p.color, p.x, p.y, { size: spread, heading: p.heading, step: p.step, stride: p.stride > 0.2 ? p.stride : 0, tilt: p.stride * 0.008 });
       if (p.color === HIDDEN_COLOR && p.lane !== undefined && p.row % 2 === 0 && (p.lane === 1)) {
         const mark = this.stage.picture('question', 26 * u, 26 * u, (ctx) => paintQuestion(ctx, 20 * u));
         this.stage.drawPicture('top', mark, p.x + 9 * u, p.y - 24 * u);
@@ -432,7 +450,7 @@ export class Renderer {
     const look = (id) => (game.revealed[id] ? game.colors[id] : HIDDEN_COLOR);
 
     this.drawSlots(count);
-    this.drawCrowd(scene.crowd, time);
+    this.drawCrowd(scene.crowd);
     if (level.belt) this.drawBelt(level);
 
     level.garages.forEach((garage, i) => {
@@ -516,7 +534,7 @@ export class Renderer {
     }
     for (const mover of scene.movers) this.drawCar(level.cars[mover.id].type, look(mover.id), mover.pose, { arrow: mover.arrow !== false, tilt: mover.tilt ?? 0 });
 
-    for (const w of scene.walkers) this.drawPerson(w.color, w.x, w.y, { z: w.z, size: w.size, heading: w.heading, tilt: w.t > 0 ? 0.12 : 0, shadow: w.z < 4 * u });
+    for (const w of scene.walkers) this.drawPerson(w.color, w.x, w.y, { z: w.z, size: w.size, heading: w.heading, tilt: w.t > 0 ? 0.12 : 0, shadow: w.z < 4 * u, step: w.step, stride: w.stride });
 
     for (const p of scene.puffs) {
       const size = p.r * (p.age < 50 ? 0.55 + (0.45 * p.age) / 50 : 1 - ((p.age - 50) / (p.life - 50)) ** 1.4);
@@ -544,6 +562,26 @@ export class Renderer {
       const again = r.age > 200;
       const t = again ? (r.age - 200) / (r.life - 200) : r.age / 200;
       stage.drawPicture('top', entry, r.x, r.y, { scaleX: (0.1 + (again ? 0.68 : 0.5) * Math.sqrt(t)) * u, alpha: again ? 1 - t * t : 1 });
+    }
+    if (scene.hold) {
+      // The finger that hurries the ring wears a soft circle, wide enough to show around it, which breathes.
+      const { x, y, age } = scene.hold;
+      const glow = stage.picture('hold', 132, 132, (ctx) => {
+        const fill = ctx.createRadialGradient(0, 0, 18, 0, 0, 52);
+        [[0, 0], [0.75, 0.16], [1, 0.34]].forEach(([at, alpha]) => fill.addColorStop(at, `rgba(255,255,255,${alpha})`));
+        ctx.beginPath();
+        ctx.arc(0, 0, 52, 0, Math.PI * 2);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        for (const [wide, alpha] of [[11, 0.16], [6.5, 0.3], [3.2, 0.9]]) {
+          ctx.lineWidth = wide;
+          ctx.strokeStyle = `rgba(255,255,255,${alpha})`;
+          ctx.stroke();
+        }
+      });
+      const come = Math.min(1, Math.max(0, (age - 90) / 160));
+      const breath = Math.sin(age / 130);
+      stage.drawPicture('top', glow, x, y, { scaleX: (0.55 + 0.45 * come + 0.05 * breath) * u, alpha: (0.72 + 0.13 * breath) * come });
     }
     stage.render(LIGHT[theme] ?? LIGHT.light);
   }

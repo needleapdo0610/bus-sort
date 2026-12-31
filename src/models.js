@@ -1,6 +1,7 @@
 // The solid shapes of the game, built from rounded boxes and balls. Vertices carry a color and how much of the paint of
 // the vehicle or passenger covers it (1 = painted, 0 = keeps its own color). Forward is +x, up is +z.
 import { CAR_TYPES } from './geometry.js';
+import { LIMB } from './gl.js';
 
 const GLASS = [0.17, 0.13, 0.29];
 const TIRE = [0.1, 0.1, 0.13];
@@ -256,11 +257,13 @@ function saloon(arrow) {
 function person() {
   const mesh = new Mesh();
   for (const side of [-1, 1]) {
-    mesh.ball([0.6, side * 2.9, 2.6], [3, 2.4, 3], { rows: 4, columns: 6, tone: () => 0.72 });
-    mesh.ball([0.4, side * 5.9, 12.2], [2.1, 1.9, 4.3], { rows: 4, columns: 6, tone: () => 0.86 });
+    const right = side > 0 ? 0 : 1;
+    mesh.ball([0, side * 3.4, 6.6], [5.3, 4.2, 6.6], { rows: 5, columns: 8, tone: (h) => 0.84 + 0.08 * h, paint: LIMB.LEG + right });
+    mesh.ball([1.4, side * 3.4, 2.7], [5.2, 4, 2.9], { rows: 4, columns: 8, tone: () => 0.86, paint: LIMB.LEG + right });
+    mesh.ball([0.6, side * 7.9, 15], [2.7, 2.5, 5], { rows: 5, columns: 7, tone: () => 0.95, paint: LIMB.ARM + right });
   }
-  mesh.ball([0, 0, 10], [5, 5.9, 8], { rows: 5, columns: 9, tone: (h) => 0.8 + 0.2 * h });
-  mesh.ball([0.4, 0, 23.5], [9.4, 9.6, 9.6], { rows: 9, columns: 14, tone: (h) => 0.88 + 0.12 * h });
+  mesh.ball([0, 0, 12.6], [7.6, 8, 8.6], { rows: 5, columns: 9, tone: (h) => 0.82 + 0.18 * h });
+  mesh.ball([0.4, 0, 26], [9.4, 9.6, 9.6], { rows: 9, columns: 14, tone: (h) => 0.88 + 0.12 * h });
   return mesh.done();
 }
 

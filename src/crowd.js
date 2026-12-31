@@ -3,6 +3,11 @@
 import { LANES, RING_ROWS } from './engine.js';
 import { groundHeading } from './render.js';
 
+// One round of steps, left and right, takes the ring this many rows on (0.53 seconds at its usual pace).
+export const WALK_ROWS = 2.155;
+// Away from the ring: the reach of a foot, the design units one round covers, and the most rounds in a millisecond.
+export const RUN = { stride: 8, length: 62, most: 0.0042 };
+
 const POP_TIME = 260;
 const EMPTY = [];
 
@@ -23,7 +28,7 @@ export class Crowd {
   }
 
   newcomer(at, delay) {
-    return { x: at.x, y: at.y, dx: 0, dy: 0, moving: 0, seed: Math.random() * 6, pop: 0, born: this.age + delay, heading: Math.PI / 2 };
+    return { x: at.x, y: at.y, dx: 0, dy: 0, step: Math.random(), stride: 0, pop: 0, born: this.age + delay, heading: at.heading };
   }
 
   // People who just stepped from a queue onto the ring keep their identity: `from` is their place in the queue.
@@ -41,36 +46,43 @@ export class Crowd {
     return person;
   }
 
-  follow(person, at, dt, haste) {
+  // `stride` is how the place itself makes people walk and `drift` how far it has moved: the ring does, a queue does not.
+  follow(person, at, dt, haste, stride = 0, drift = 0) {
     const { u } = this.renderer;
+    let reach = stride;
     if (person.x === undefined || person.pop < 0.2) {
       person.dx = person.dy = 0;
     } else {
       const [dx, dy] = [person.x - at.x, person.y - at.y];
       const gap = Math.hypot(dx, dy);
       // A place that moves a little every frame is simply followed; only a real gap is run.
-      const step = Math.max(0.2 * u, gap / haste) * dt;
+      const step = Math.max(0.2 * u, gap / haste) * dt + drift;
       const left = Math.max(0, gap - step);
-      person.moving = left > 2.5 * u ? Math.min(1, left / (9 * u)) : 0;
       if (left > 0.5) {
+        if (left > 1.5 * u) reach = Math.max(reach, RUN.stride);
+        person.step += Math.min(RUN.most * dt, Math.max(0, gap - left - drift) / (RUN.length * u));
         person.dx = (dx / gap) * left;
         person.dy = (dy / gap) * left;
         const wanted = groundHeading(-dx, -dy);
         person.heading += Math.atan2(Math.sin(wanted - person.heading), Math.cos(wanted - person.heading)) * Math.min(1, dt / 90);
       } else {
         person.dx = person.dy = 0;
-        person.heading += Math.atan2(Math.sin(Math.PI / 2 - person.heading), Math.cos(Math.PI / 2 - person.heading)) * Math.min(1, dt / 160);
+        person.heading += Math.atan2(Math.sin(at.heading - person.heading), Math.cos(at.heading - person.heading)) * Math.min(1, dt / 70);
       }
     }
+    person.step %= 1;
+    person.stride += (reach - person.stride) * Math.min(1, dt / 70);
     person.x = at.x + person.dx;
     person.y = at.y + person.dy;
     const t = Math.max(0, Math.min(1, (this.age - person.born) / POP_TIME));
     person.pop = t === 1 ? 1 : t * (1 + 0.9 * Math.sin(t * Math.PI));
   }
 
-  update(dt, ringPhase) {
+  // `turned` is how many rows the ring has moved on since the last time.
+  update(dt, ringPhase, turned) {
     const { game, renderer } = this;
     this.age += dt;
+    const strides = Array.from({ length: LANES }, (_, lane) => (turned > 0 ? renderer.ringStride(lane, WALK_ROWS) : 0));
     const people = [];
     game.ring.forEach((color, cell) => {
       if (color < 0) return this.ring.delete(cell);
@@ -81,7 +93,8 @@ export class Crowd {
       if (!person) this.ring.set(cell, (person = this.newcomer(at, row * 16 + lane * 22)));
       person.color = color;
       person.lane = undefined;
-      this.follow(person, at, dt, 105);
+      person.step += turned / WALK_ROWS;
+      this.follow(person, at, dt, 105, strides[lane], turned * renderer.ringStep(lane));
       people.push(person);
     });
     const line = (side, from, to) => {

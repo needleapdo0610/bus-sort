@@ -1,8 +1,11 @@
 // Stands in for the WebGL stage where a browser has none: every shape is worked out once in JavaScript for its color,
 // size and direction, kept as a picture, and stamped with the ordinary 2D canvas from back to front.
-import { GROUND, RISE } from './gl.js';
+import { GROUND, RISE, walkPoint } from './gl.js';
 
 const TURNS = 48;
+// Walking passengers have fewer directions but several poses.
+const WALK_TURNS = 24;
+const POSES = 8;
 const HALF = 34;
 
 export class SoftStage {
@@ -46,13 +49,14 @@ export class SoftStage {
     this.layers[layer].push({ entry, x, y, scaleX, scaleY, turn, alpha, flat });
   }
 
-  drawShape(name, x, y, z, heading, sx, sy, sz, color, { alpha = 1 } = {}) {
+  drawShape(name, x, y, z, heading, sx, sy, sz, color, { alpha = 1, step = 0, stride = 0 } = {}) {
     // The tunnels stand over the belt they swallow, and ice over the bus it holds.
     const over = name === 'tunnel' ? 12 * sy : name === 'ice' || name === 'link' ? 0.5 : 0;
-    this.layers.solid.push({ name, x, y, z, heading, sx, sy, sz, color, alpha, near: y + over });
+    this.layers.solid.push({ name, x, y, z, heading, sx, sy, sz, color, alpha, step, stride, near: y + over });
   }
 
-  stamp({ name, heading, sx, sy, sz, color, alpha }) {
+  stamp({ name, heading, sx, sy, sz, color, alpha, step: round, stride }) {
+    if (name === 'person') return this.stampPerson({ heading, size: sx, color, alpha, round, stride });
     const turn = ((Math.round((heading / (Math.PI * 2)) * TURNS) % TURNS) + TURNS) % TURNS;
     // Small changes of size reuse the nearest picture and are made up for when it is stamped.
     const step = Math.round(Math.log(sx) * 12);
@@ -68,7 +72,41 @@ export class SoftStage {
     return { made, grow: sx / made.size, alpha };
   }
 
-  work({ vertices, indices }, heading, scale, color) {
+  // Passengers come in many poses, so each pose is worked out once and only painted over for the next color.
+  stampPerson({ heading, size: wanted, color, alpha, round, stride }) {
+    const pace = stride < 2.5 ? 0 : stride < 5 ? 4 : 7;
+    const turns = pace ? WALK_TURNS : TURNS;
+    const turn = ((Math.round((heading / (Math.PI * 2)) * turns) % turns) + turns) % turns;
+    const pose = pace ? Math.floor(round * POSES) % POSES : 0;
+    const step = Math.round(Math.log(wanted) * 12);
+    const shape = `person|${pace}|${turn}|${pose}|${step}`;
+    const key = `${shape}|${color.map((c) => Math.round(c * 24)).join()}`;
+    let made = this.stamps.get(key);
+    if (!made) {
+      const size = Math.exp(step / 12);
+      let plain = this.stamps.get(shape);
+      if (!plain) {
+        if (this.stamps.size > 3000) this.stamps.clear();
+        plain = this.work(this.shapes.person, (turn / turns) * Math.PI * 2, [size, size, size], [1, 1, 1], { step: (pose + 0.5) / POSES, stride: pace });
+        this.stamps.set(shape, plain);
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = plain.canvas.width;
+      canvas.height = plain.canvas.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(plain.canvas, 0, 0);
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.fillStyle = `rgb(${color.map((c) => Math.round(c * 255)).join()})`;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.drawImage(plain.canvas, 0, 0);
+      made = { ...plain, canvas, size };
+      this.stamps.set(key, made);
+    }
+    return { made, grow: wanted / made.size, alpha };
+  }
+
+  work({ vertices, indices }, heading, scale, color, { step = 0, stride = 0 } = {}) {
     const { ratio, light } = this;
     const [s, k] = [Math.sin(heading), Math.cos(heading)];
     const count = vertices.length / 10;
@@ -76,15 +114,17 @@ export class SoftStage {
     const bounds = [Infinity, Infinity, -Infinity, -Infinity];
     for (let i = 0; i < count; i++) {
       const v = i * 10;
-      const [px, py, pz] = [vertices[v] * scale[0], vertices[v + 1] * scale[1], vertices[v + 2] * scale[2]];
+      const paint = Math.min(1, vertices[v + 9]);
+      const spot = walkPoint([vertices[v], vertices[v + 1], vertices[v + 2]], vertices[v + 9], step, stride);
+      const way = walkPoint([vertices[v + 3], vertices[v + 4], vertices[v + 5]], vertices[v + 9], step, stride, true);
+      const [px, py, pz] = [spot[0] * scale[0], spot[1] * scale[1], spot[2] * scale[2]];
       const [gx, gy] = [px * k - py * s, px * s + py * k];
       const [x, y] = [gx * ratio, (gy * GROUND - pz * RISE) * ratio];
-      const [mx, my, mz] = [vertices[v + 3] / scale[0], vertices[v + 4] / scale[1], vertices[v + 5] / scale[2]];
+      const [mx, my, mz] = [way[0] / scale[0], way[1] / scale[1], way[2] / scale[2]];
       const size = Math.hypot(mx, my, mz) || 1;
       const n = [(mx * k - my * s) / size, (mx * s + my * k) / size, mz / size];
       const lit = Math.max(0, n[0] * -0.3 + n[1] * 0.12 + n[2] * 0.946);
       const shine = Math.max(0, n[0] * -0.16 + n[1] * 0.33 + n[2] * 0.93) ** 26 * 0.13;
-      const paint = vertices[v + 9];
       at.set([x, y, gy * RISE + pz * GROUND], i * 6);
       for (let c = 0; c < 3; c++) {
         const own = vertices[v + 6 + c];

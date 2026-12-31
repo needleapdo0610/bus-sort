@@ -7,7 +7,7 @@ import { carryIntoIcon, decodeProgress, mergeProgress, progressFromSafari, progr
 import { createScreens, goalList, starText, starsFor } from './screens.js';
 import { preventZoom } from './zoom.js';
 import { Renderer, SLOT_HEADING, pointOn, smoothPath, unitFor } from './render.js';
-import { Crowd } from './crowd.js';
+import { Crowd, RUN, WALK_ROWS } from './crowd.js';
 import { GROUND } from './gl.js';
 import { celebrate } from './fireworks.js';
 import { setSoundEnabled, sounds, unlockAudio } from './audio.js';
@@ -23,11 +23,18 @@ const JOURNEY = 10;
 
 // The pace of the game. Times are milliseconds; speeds are design units (a screen is 588 wide) per millisecond.
 const ROW_TIME = 247;
+// A finger held on empty ground turns the ring this many times as fast, and nothing takes it past the second number.
+const HURRY = 2;
+const TOP_HURRY = 4;
+// How quickly the ring gets up to that speed and back.
+const HURRY_EASE = 30;
 const DRIVE_SPEED = 0.87;
 const LAUNCH_TIME = 90;
 const BRAKE_DISTANCE = 46;
 const LIFT_TIME = 640;
 const RUN_SPEED = 0.5;
+// Somebody running to a bus takes a left and a right step in this time.
+const RUN_ROUND = 400;
 const FILE_GAP = 47;
 const ROW_FILE_GAP = 88;
 const FULL_PAUSE = 170;
@@ -160,7 +167,7 @@ function begin(nextGame) {
   if (game.head === 0 && game.ring.every((color) => color < 0)) game.fillRing();
   scene = {
     game, time: 0, beltTime: 0, ringPhase: 0, settled: false, nudges: new Map(), bumps: [], movers: [], leaving: [], walkers: [], boarding: new Map(),
-    puffs: [], confetti: [], ripples: [], combo: 0, lastFull: -Infinity, picking: false, hintCar: -1, beltCalls: [], finished: false, settles: new Map(), shoves: [],
+    puffs: [], confetti: [], ripples: [], combo: 0, lastFull: -Infinity, picking: false, hintCar: -1, beltCalls: [], hurry: 1, hold: null, finished: false, settles: new Map(), shoves: [],
   };
   setPicking(false);
   closeDialog();
@@ -619,7 +626,7 @@ function sendWalkers(boarded) {
     // Until it is their turn they stay in their row and go on turning with the ring.
     scene.walkers.push({
       id, color, slot, lane, row: row - scene.ringPhase, wait: rows.indexOf(row) * ROW_FILE_GAP + place * FILE_GAP, dx: person ? person.x - spot.x : 0, dy: person ? person.y - spot.y : 0,
-      t: 0, path: null, x: person?.x ?? spot.x, y: person?.y ?? spot.y, z: 0, size: 1, heading: Math.PI / 2, seed: place,
+      t: 0, path: null, x: person?.x ?? spot.x, y: person?.y ?? spot.y, z: 0, size: 1, heading: person?.heading ?? spot.heading, seed: place, step: person?.step ?? 0, stride: person?.stride ?? 0,
     });
     scene.boarding.set(id, (scene.boarding.get(id) ?? 0) + 1);
     if (full) scene.leaving.push({ id, slot, t: 0, smoked: 0, pose: { ...renderer.slotPose(slot, game.slots.length) } });
@@ -646,13 +653,15 @@ function curveThrough({ start, via, end }) {
 function advanceWalker(walker, dt) {
   const { u } = renderer;
   if (walker.wait > 0) {
-    walker.wait -= dt;
-    walker.row -= dt / ROW_TIME;
+    walker.wait -= dt * scene.hurry;
+    walker.row -= (dt * scene.hurry) / ROW_TIME;
     const spot = renderer.ringSpot(walker.row, walker.lane);
     walker.dx *= 0.98 ** dt;
     walker.dy *= 0.98 ** dt;
     walker.x = spot.x + walker.dx;
     walker.y = spot.y + walker.dy;
+    walker.heading = spot.heading;
+    walker.step = (walker.step + (dt * scene.hurry) / ROW_TIME / WALK_ROWS) % 1;
     return true;
   }
   if (!walker.path) {
@@ -666,9 +675,11 @@ function advanceWalker(walker, dt) {
   walker.x = at.x;
   walker.y = at.y;
   if (t > 0) walker.heading = at.heading;
+  walker.step = (walker.step + dt / RUN_ROUND) % 1;
+  walker.stride += (RUN.stride + 0.6 - walker.stride) * Math.min(1, dt / 50);
   // The last steps are a hop onto the roof, where they drop in.
   const hop = Math.max(0, (t - 0.74) / 0.26);
-  walker.z = Math.abs(Math.sin(t * Math.PI * 3.5 + walker.seed)) * 3 * u * (1 - hop) + walker.lift * Math.sin(Math.min(1, hop * 1.25) * Math.PI * 0.62);
+  walker.z = Math.abs(Math.sin(t * Math.PI * 3.5 + walker.seed)) * 1.2 * u * (1 - hop) + walker.lift * Math.sin(Math.min(1, hop * 1.25) * Math.PI * 0.62);
   walker.size = 1 - 0.45 * Math.max(0, (hop - 0.7) / 0.3);
   if (walker.t < 1) return true;
   scene.boarding.set(walker.id, scene.boarding.get(walker.id) - 1);
@@ -677,9 +688,12 @@ function advanceWalker(walker, dt) {
   return false;
 }
 
-// The ring turns at one steady pace, whatever happens around it.
+// The ring turns at one steady pace, whatever happens around it. Only a finger held on empty ground hurries it, and the
+// people on it with it; whoever runs to a bus, the buses and the belt keep their own speed.
 function advanceRing(dt) {
-  scene.ringPhase += dt / ROW_TIME;
+  const wanted = scene.hold ? Math.min(HURRY, TOP_HURRY / store.speed) : 1;
+  scene.hurry += (wanted - scene.hurry) * Math.min(1, dt / store.speed / HURRY_EASE);
+  scene.ringPhase += (dt * scene.hurry) / ROW_TIME;
   while (scene.ringPhase >= 1) {
     scene.ringPhase -= 1;
     turnRing();
@@ -699,7 +713,7 @@ function update(dt) {
     return false;
   });
   advanceRing(dt);
-  scene.crowd.update(dt, scene.ringPhase);
+  scene.crowd.update(dt, scene.ringPhase, (dt * scene.hurry) / ROW_TIME);
   scene.walkers = scene.walkers.filter((walker) => advanceWalker(walker, dt));
   scene.leaving = scene.leaving.filter((car) => !advanceLeaving(car, dt));
   scene.puffs = scene.puffs.filter((p) => {
@@ -897,13 +911,20 @@ function wake() {
   requestAnimationFrame(frame);
 }
 
+function letGo() {
+  if (scene) scene.hold = null;
+}
+
 function frame(now) {
   if (sideways.matches || screens.isOpen()) {
+    letGo();
     running = false;
     return;
   }
   const dt = Math.min(50, now - lastFrame);
   lastFrame = now;
+  if (!$('overlay').hidden || scene.finished) letGo();
+  if (scene.hold) scene.hold.age += dt;
   // An open dialog holds the game still.
   if ($('overlay').hidden || scene.finished) for (let i = 0; i < store.speed; i++) update(Math.max(0, dt));
   renderer.drawScene(scene);
@@ -916,6 +937,8 @@ function frame(now) {
 
 $('stage').addEventListener('pointerdown', (event) => {
   unlockAudio();
+  // A second finger ends the hurry, whatever it touches.
+  letGo();
   if (!scene || scene.finished) return;
   if (event.button > 0) return;
   const [x, y] = [event.clientX / view.zoom, event.clientY / view.zoom];
@@ -925,7 +948,23 @@ $('stage').addEventListener('pointerdown', (event) => {
   if (id >= 0) tapCar(id);
   else if (renderer.spareSlotAt(game, x, y)) tools['add-slot']();
   else if (scene.picking) setPicking(false);
+  else if (event.isPrimary !== false && $('overlay').hidden && !renderer.bayAt(game, x, y)) scene.hold = { pointer: event.pointerId, x, y, age: 0 };
 });
+addEventListener('pointermove', (event) => {
+  const hold = scene?.hold;
+  if (!hold || event.pointerId !== hold.pointer) return;
+  // A mouse button let go outside the window is only noticed when the mouse comes back.
+  if (event.pointerType === 'mouse' && !(event.buttons & 1)) return letGo();
+  hold.x = event.clientX / view.zoom;
+  hold.y = event.clientY / view.zoom;
+});
+for (const name of ['pointerup', 'pointercancel', 'touchend', 'touchcancel', 'blur', 'pagehide', 'resize']) addEventListener(name, letGo);
+document.addEventListener('visibilitychange', letGo);
+// Holding a finger down is part of the game: no menu, no magnifier.
+$('stage').addEventListener('contextmenu', (event) => event.preventDefault());
+$('stage').addEventListener('touchstart', (event) => {
+  if (event.cancelable && !document.documentElement.classList.contains('zoomed')) event.preventDefault();
+}, { passive: false });
 $('stage').addEventListener('pointermove', (event) => {
   if (event.pointerType !== 'mouse' || !scene || !view) return;
   const [x, y] = [event.clientX / view.zoom, event.clientY / view.zoom];
