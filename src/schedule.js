@@ -44,12 +44,15 @@ export const pictureOf = (level) => {
 };
 
 // The kind of a level that has been laid out already.
-export const kindIn = ({ lot, belt }) => (lot ? (lot.kind === 'outline' && lot.lines[1] ? 'garden' : lot.kind) : belt ? 'belt' : 'block');
+export const kindIn = ({ lot, belt }) => (lot ? (lot.round ? 'garden' : lot.kind === 'outline' && lot.lines[1] ? 'ring' : lot.kind) : belt ? 'belt' : 'block');
+
+// Under which name a kind is remembered once it has been won. The garden first came without its road, as 'garden'.
+export const metAs = (kind) => (kind === 'garden' ? 'round' : kind);
 
 // Whoever is already past the level that introduces a kind meets it in an easy version once.
 export const needsGentle = (level, met) => {
   const kind = kindOf(level);
-  return ![...'block belt outline'.split(' ')].includes(kind) && level > FIRST_SEEN[kind] && !met[kind];
+  return ![...'block belt outline'.split(' ')].includes(kind) && level > FIRST_SEEN[kind] && !met[metAs(kind)];
 };
 
 export const isFirst = (level) => level !== FIRST_SEEN.belt && level !== FIRST_SEEN.outline && Object.entries(FIRST_SEEN).some(([kind, first]) => first === level && kindOf(level) === kind);

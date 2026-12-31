@@ -493,9 +493,9 @@ function buildKind(spec, rng) {
   const columns = !plan.columns ? [] : lot.belts ? plan.columns : [plan.columns];
   const plainSpec = { ...spec, level: spec.level };
   const items = [];
-  const plainCount = spec.cars - riders.length - (plan.count ?? 0) - (deck ? lot.layers * plan.each : 0);
+  const plainCount = spec.cars - riders.length - (plan.count ?? 0) - (plan.loads ?? []).reduce((sum, load) => sum + load, 0);
   if (areas.length) items.push(...placeCars(rng, plainSpec, { areas, belt: null }, [], plainCount).map((car) => ({ car })));
-  const layers = deck ? Array.from({ length: lot.layers }, (_, layer) => placeCars(rng, spec, { areas: [deck], belt: null }, [], plan.each).map((car) => ({ car: { ...car, layer } }))) : [];
+  const layers = deck ? plan.loads.map((load, layer) => placeCars(rng, spec, { areas: [deck], belt: null }, [], load).map((car) => ({ car: { ...car, layer } }))) : [];
   if (lanes) for (let i = 0; i < spec.cars; i++) lanes[i % lanes.length].push(pickType(rng, spec.typeWeights));
   const train = [];
   for (let i = 0, room = plan.room; i < (plan.count ?? 0); i++) {
@@ -528,7 +528,8 @@ function buildKind(spec, rng) {
     const open = [];
     for (const item of standing) {
       const clear = item.headings.filter(({ pose, corridor }) => !ahead(standing, corridor, item) && !trainNow.some((b) => overlaps(corridor, b)) && (!pose.round || exits.some((exit) => !ahead(standing, exit, item))));
-      if (clear.length) open.push({ item, clear });
+      // Loads of a platform are easy to get at, so that it soon goes down for the next one.
+      if (clear.length) open.push(...Array(item.car.layer === undefined ? 1 : 5).fill({ item, clear }));
     }
     columns.forEach((ways, line) => {
       const here = waiting.filter((rider) => (rider.line ?? 0) === line);

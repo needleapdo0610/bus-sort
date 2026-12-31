@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import { BELT, FEATURE_LEVELS, SET_ASIDE, generateLevel, isMessy, levelSpec, replaySolution } from '../src/generator.js';
-import { COMING, FIRST_SEEN, kindIn, kindOf, needsGentle } from '../src/schedule.js';
+import { COMING, FIRST_SEEN, kindIn, kindOf, metAs, needsGentle } from '../src/schedule.js';
 import { trainBoxes } from '../src/lots.js';
 import { CAR_TYPES, box, carBox, exitCorridor, garageBox, overlaps } from '../src/geometry.js';
 
@@ -135,7 +135,7 @@ test('a new kind starts with an easy level, and later for whoever is already pas
     if (COMING.includes(kind) || ['belt', 'outline'].includes(kind)) continue;
     assert.ok(levels[first - 1].winRate >= 0.75, `${kind}: ${levels[first - 1].winRate}`);
     const later = levels.find((level) => level.number > 60 && kindOf(level.number) === kind).number;
-    assert.ok(needsGentle(later, {}) && !needsGentle(later, { [kind]: true }) && !needsGentle(first, {}));
+    assert.ok(needsGentle(later, {}) && !needsGentle(later, { [metAs(kind)]: true }) && !needsGentle(first, {}));
     const gentle = generateLevel(later, levelSpec(later, { gentle: true }));
     assert.ok(gentle.gentle && gentle.winRate >= 0.75 && replaySolution(gentle), `${kind} on ${later}: ${gentle.winRate}`);
     assert.ok(gentle.cars.length < levels[later - 1].cars.length);

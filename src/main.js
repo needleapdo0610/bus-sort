@@ -1,6 +1,6 @@
 import { BASE_SLOTS, Game, MAX_SLOTS, STATUS, adoptOldBoard, isUntouched } from './engine.js';
 import { TIERS, generateLevel, levelSpec, tierOf } from './generator.js';
-import { kindIn, kindOf, needsGentle } from './schedule.js';
+import { kindIn, kindOf, metAs, needsGentle } from './schedule.js';
 import { LotMotion } from './lotmotion.js';
 import { roadAhead, waysOut } from './lots.js';
 import { CAR_TYPES, carBox, exitCorridor, freeDistance, garageBox, overlaps } from './geometry.js';
@@ -109,7 +109,7 @@ const orderFor = (number) => ({ number, gentle: needsGentle(number, store.met) }
 
 function loadLevel(number) {
   // A kind of car park counts as met once a level of it has been won.
-  if (game?.isWon()) store.met[kindIn(game.level)] = true;
+  if (game?.isWon()) store.met[metAs(kindIn(game.level))] = true;
   const order = orderFor(number);
   const ready = levelCache.get(number);
   const level = ready && Boolean(ready.gentle) === order.gentle ? ready : generateLevel(number, levelSpec(number, order));

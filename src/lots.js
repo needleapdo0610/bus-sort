@@ -201,9 +201,11 @@ export function planCarousel(rng, spec, sizeFor) {
 export function planLift(rng, spec, sizeFor) {
   const layers = spec.cars < 30 ? 2 : 3;
   const each = Math.min(8, Math.round((spec.cars * 0.5) / layers));
+  // The first load is a small one: the first trip down should come soon.
+  const loads = Array.from({ length: layers }, (_, layer) => (layer ? each : Math.max(3, Math.min(4, each - 1))));
   const w = 20;
   const h = 15.8;
-  const rest = spec.cars - each * layers;
+  const rest = spec.cars - loads.reduce((sum, load) => sum + load, 0);
   const taken = (w * 2 + 6) * (h * 2 + 6);
   const width = 42;
   const height = Math.max(h + 20, (sizeFor(rest) * 1.62 + taken) / 4 / width);
@@ -214,7 +216,7 @@ export function planLift(rng, spec, sizeFor) {
   const blocksGate = (left, top, right, bottom) => (bottom < 0 && left < gateX + 4.4 && right > gateX - 4.4) || ((side > 0 ? left > w : right < -w) && top < gateY + 4.6 && bottom > gateY - 4.6);
   const outside = (left, top, right, bottom) => !blocksGate(left, top, right, bottom) && (left > w + 3 || right < -w - 3 || top > h + 7 || bottom < -h - 3.6);
   return {
-    lot: { kind: 'lift', w, h, layers }, each,
+    lot: { kind: 'lift', w, h, layers }, loads,
     deck: { left: -w + 0.8, right: w - 0.8, top: -h + 0.8, bottom: h - 0.8, share: 1, home: -h + 0.8, anchor: -1, fill: true },
     areas: [{ left: -width, right: width, top: -height, bottom: height, share: 1, home: 0, fill: true, fits: outside }],
     walls: [box(0, 0, 0, w * 2 + 2, h * 2 + 2)],
