@@ -281,6 +281,7 @@ export class World {
       ground.push({ name: 'field', x: camera.x - width / 2, y: height, width, height });
     }
     stage.scenery = ground;
+    if (bottom > height + 0.5 && !renderer.split) this.drawWaiting();
     if (above) {
       if (ride && left < -long) renderer.drawStation(ride.old, { lot: ride.lot, x: -way });
       if (right > 0) renderer.drawStation(scene);
@@ -345,6 +346,22 @@ export class World {
       const x = cx + dx * u;
       if (x > left - 60 * u && x < right + 60 * u) this.person(colors[(i * 2 + 1 + shift) % colors.length], x, y * u, size * u, dice[70 + i], { high: 6 + 13 * Math.max(0, 1 - Math.abs(x - (bus ?? x)) / (330 * u)) });
     });
+  }
+
+  // Buses resting on the open ground below, at the foot of the page with the levels.
+  drawWaiting() {
+    const { renderer } = this;
+    const { u, stage, width, height } = renderer;
+    const y = height * 2 - 80 * u;
+    const middle = this.camera.x;
+    for (let i = -8; i <= 8; i++) {
+      const x = middle + i * 84 * u;
+      if (Math.abs(x - middle) > width / 2 + 50 * u || i % 3 === 0) continue;
+      const type = ['m', 's', 'm', 'l'][(i + 8) % 4];
+      const size = 4.9 * u;
+      renderer.shadow(x + 2 * u, y + 4 * u, CAR_TYPES[type].width * size * 1.3, CAR_TYPES[type].length * size * 1.15, 0, 0.5);
+      stage.drawShape(type, x, y + 6 * u, 0, -Math.PI / 2, size, size, size, rgbOf(PALETTE[CROWD[(i + 8) % CROWD.length]].bus));
+    }
   }
 
   drawCoach() {

@@ -252,16 +252,16 @@ export function paintField(renderer, name) {
   ctx.strokeStyle = theme === 'dark' ? 'rgba(200,210,255,.09)' : 'rgba(255,255,255,.42)';
   ctx.lineWidth = 5 * u;
   ctx.lineCap = 'round';
-  const [w, h] = [74 * u, 118 * u];
-  for (let y = 40 * u; y < height; y += h * 2 + 86 * u) {
-    ctx.beginPath();
-    ctx.moveTo(-20, y + h);
-    ctx.lineTo(width + 20, y + h);
-    for (let x = (width / 2) % w; x < width + w; x += w) {
-      ctx.moveTo(x, y);
-      ctx.lineTo(x, y + h * 2);
-    }
-    ctx.stroke();
+  // One row of bays along the bottom, where a few buses wait.
+  const [w, h] = [84 * u, 122 * u];
+  const y = height - h - 26 * u;
+  ctx.beginPath();
+  ctx.moveTo(-20, y + h);
+  ctx.lineTo(width + 20, y + h);
+  for (let x = (width / 2 + w / 2) % w; x < width + w; x += w) {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y + h);
   }
+  ctx.stroke();
   stage.setBackdrop(canvas, name);
 }

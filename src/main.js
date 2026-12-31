@@ -1091,7 +1091,7 @@ function placePages() {
   for (const [id, place] of [['home', 'home'], ['levels', 'field']]) {
     const page = $(id);
     const { x, y, veil } = world.away(place);
-    const seen = Math.abs(x) < renderer.width && Math.abs(y) < renderer.height && (world.at === place || world.trip);
+    const seen = Math.abs(x) < renderer.width - 1 && Math.abs(y) < renderer.height - 1 && (world.at === place || world.trip);
     if (page.hidden === seen) page.hidden = !seen;
     if (!seen) continue;
     const lean = place === 'home' ? world.lean : 0;

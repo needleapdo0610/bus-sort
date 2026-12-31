@@ -77,7 +77,7 @@ body[data-screen] > :is(#tip, #toast) { visibility: hidden; }
 #home, #levels { position: absolute; inset: 0; will-change: transform; }
 #home { pointer-events: none; }
 #home h1 {
-  position: absolute; left: 0; right: 0; top: max(calc(var(--u) * 92), calc(env(safe-area-inset-top) + var(--u) * 58)); margin: 0; text-align: center; font-size: calc(var(--u) * 104); line-height: 1.1; font-weight: 900; letter-spacing: .02em; color: #ffc524;
+  position: absolute; left: 0; right: 0; top: calc(var(--u) * 584); margin: 0; text-align: center; font-size: calc(var(--u) * 104); line-height: 1.1; font-weight: 900; letter-spacing: .02em; color: #ffc524;
   -webkit-text-stroke: calc(var(--u) * 21) #1c6be2; paint-order: stroke fill; filter: drop-shadow(0 calc(var(--u) * 5) 0 #0b3a97) drop-shadow(0 calc(var(--u) * 8) calc(var(--u) * 7) rgba(12, 26, 80, .3));
 }
 #home-buttons {
@@ -175,6 +175,8 @@ body[data-screen] > :is(#tip, #toast) { visibility: hidden; }
 .wide #toast { max-width: calc(var(--column) - 40px); }
 .roomy #levels { --page-zoom: var(--levels-zoom); }
 .roomy #levels { right: auto; bottom: auto; width: calc(100% / var(--page-zoom) + 1px); height: calc(100% / var(--page-zoom) + 1px); zoom: var(--page-zoom); }
+/* Where there is no room for it below the road, the title stands on the green. */
+@media (max-aspect-ratio: 4/5) and (min-aspect-ratio: 60/100) { #home h1 { top: max(calc(var(--u) * 92), calc(env(safe-area-inset-top) + var(--u) * 58)); } }
 /* On wide screens the title takes the stretch of road on the left, with the car park beside it. */
 .wide #home { right: auto; width: var(--street); }
 .wide #home h1 { top: calc(var(--u) * 60); }
