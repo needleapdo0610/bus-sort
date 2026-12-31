@@ -1,4 +1,4 @@
-import { BASE_SLOTS, Game, MAX_SLOTS, STATUS, adoptOldBoard } from './engine.js';
+import { BASE_SLOTS, Game, MAX_SLOTS, STATUS, adoptOldBoard, isUntouched } from './engine.js';
 import { TIERS, generateLevel, tierOf } from './generator.js';
 import { CAR_TYPES, carBox, exitCorridor, freeDistance, garageBox, overlaps } from './geometry.js';
 import { shuffleCarColors } from './bots.js';
@@ -142,6 +142,8 @@ function resumeSavedBoard() {
   if (!store.level || !store.state || ![BOARD_FORMAT, OLD_BOARD_FORMAT].includes(store.format)) return false;
   try {
     if (store.format === OLD_BOARD_FORMAT) {
+      // A level that was only opened starts over in its new form; one that was played on goes on as it was.
+      if (isUntouched(store.level, store.state, store.boosters)) return false;
       const { level, state } = adoptOldBoard(store.level, store.state);
       begin(new Game(level, state));
     } else begin(new Game(store.level, store.state));

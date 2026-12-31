@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BASE_SLOTS, ENTRY_ROW, GATE_ROWS, Game, LANES, LEFT_ENTRY_ROW, MAX_SLOTS, RING_ROWS, STATUS, VIP_SLOT, adoptOldBoard } from '../src/engine.js';
+import { BASE_SLOTS, ENTRY_ROW, GATE_ROWS, Game, LANES, LEFT_ENTRY_ROW, MAX_SLOTS, RING_ROWS, STATUS, VIP_SLOT, adoptOldBoard, isUntouched } from '../src/engine.js';
 import { CAR_TYPES } from '../src/geometry.js';
 import { shuffleCarColors } from '../src/bots.js';
 import { generateLevel } from '../src/generator.js';
@@ -156,6 +156,22 @@ test('a board saved with the bigger ring keeps every passenger in order', () => 
   assert.equal(game.leftEnd, kept + 20);
   assert.ok(!game.isMasked(0) && game.isMasked(kept + 4) && !game.isMasked(kept + 12));
   assert.equal(game.vip, -1);
+});
+
+test('a saved board counts as untouched only until the first bus, passenger or booster', () => {
+  const level = makeLevel([car(0), car(1), car(2, { garage: 0 }), car(3, { garage: 0 })], people([0, SEATS], [1, SEATS], [2, SEATS], [3, SEATS]), [{ cars: [2, 3] }]);
+  const board = (change) => {
+    const game = new Game(level);
+    change?.(game);
+    return game.snapshot();
+  };
+  assert.ok(isUntouched(level, board()));
+  assert.ok(isUntouched(level, board((game) => game.fillRing())));
+  assert.ok(!isUntouched(level, board((game) => game.dispatch(0))));
+  assert.ok(!isUntouched(level, board((game) => drive(game, 0))));
+  assert.ok(!isUntouched(level, board((game) => game.addSlot())));
+  assert.ok(!isUntouched(level, board((game) => game.colors.reverse())));
+  assert.ok(!isUntouched(level, board(), 1));
 });
 
 test('mystery color is revealed once unblocked', () => {

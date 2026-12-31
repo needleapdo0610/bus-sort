@@ -33,6 +33,17 @@ export function adoptOldBoard(level, state) {
   };
 }
 
+// Whether nothing has happened yet on a saved board: every bus still in the car park, nobody aboard, no booster used.
+export function isUntouched(level, { status, filled, colors, slots }, boosters = 0) {
+  return (
+    !boosters &&
+    status.every((s) => s === STATUS.LOT || s === STATUS.HIDDEN) &&
+    filled.every((count) => count === 0) &&
+    slots.length === BASE_SLOTS && slots.every((id) => id < 0) &&
+    colors.every((color, id) => color === level.cars[id].color)
+  );
+}
+
 export class Game {
   constructor(level, saved) {
     this.level = level;
