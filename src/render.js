@@ -75,7 +75,7 @@ export function pointOn(path, travelled) {
   return { x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), heading: groundHeading(b.x - a.x, b.y - a.y) };
 }
 
-const LIGHT = { light: { sky: [1.09, 1.09, 1.1], shade: [0.78, 0.77, 0.9] }, dark: { sky: [0.92, 0.94, 1.04], shade: [0.56, 0.57, 0.76] } };
+export const LIGHT = { light: { sky: [1.09, 1.09, 1.1], shade: [0.78, 0.77, 0.9] }, dark: { sky: [0.92, 0.94, 1.04], shade: [0.56, 0.57, 0.76] } };
 
 export class Renderer {
   constructor(canvas) {
@@ -145,6 +145,11 @@ export class Renderer {
     const lot = this.arrangeLot(level);
     this.paintSheet(lot);
     return lot;
+  }
+
+  // Makes a car park that was got ready the one being played, without painting anything.
+  adopt(lot) {
+    Object.assign(this, lot);
   }
 
   // The painted ground of a car park, on a sheet of its own that can be moved about. The two newest are kept.
@@ -440,6 +445,7 @@ export class Renderer {
     paintBackdrop(ctx, { width, height, u, ring, roads: Object.values(this.roads), yardTop, yardBottom, split, theme });
     stage.setBackdrop(canvas);
     this.paintSheet(this);
+    this.onPaint?.();
     this.ready = true;
   }
 
@@ -588,6 +594,7 @@ export class Renderer {
       if (game.status[id] !== STATUS.LOT) return;
       const pose = this.carPose(id, scene.beltTime);
       if (pose.hidden) return;
+      scene.entering?.(id, pose);
       poses.set(id, pose);
       const nudge = scene.nudges.get(id) ?? 0;
       pose.x += Math.cos(pose.heading) * nudge;
@@ -634,7 +641,14 @@ export class Renderer {
   }
 
   drawScene(scene) {
-    const { stage, u, theme } = this;
+    this.drawStation(scene);
+    this.stage.render(LIGHT[this.theme] ?? LIGHT.light);
+  }
+
+  // One whole stop: the ring with its people, the bays and the car park, `x` away from its place. `lot` as for `drawCarPark`.
+  drawStation(scene, { lot = null, x = 0 } = {}) {
+    const { stage, u } = this;
+    stage.offset = x;
     const { game } = scene;
     const { level } = game;
     const count = game.slots.length;
@@ -642,7 +656,7 @@ export class Renderer {
 
     this.drawSlots(count);
     this.drawCrowd(scene.crowd);
-    this.drawCarPark(scene);
+    this.drawCarPark(scene, { lot });
 
     const bounceOf = (id) => scene.settles.get(id) ?? null;
     const parkedAt = (id, slot) => {
@@ -715,7 +729,7 @@ export class Renderer {
       const breath = Math.sin(age / 130);
       stage.drawPicture('top', glow, x, y, { scaleX: (0.55 + 0.45 * come + 0.05 * breath) * u, alpha: (0.72 + 0.13 * breath) * come });
     }
-    stage.render(LIGHT[theme] ?? LIGHT.light);
+    stage.offset = 0;
   }
 
   carAt(game, x, y, beltTime = 0) {

@@ -1,7 +1,7 @@
 // The solid shapes of the game, built from rounded boxes and balls. Vertices carry a color and how much of the paint of
 // the vehicle or passenger covers it (1 = painted, 0 = keeps its own color). Forward is +x, up is +z.
 import { CAR_TYPES } from './geometry.js';
-import { LIMB } from './gl.js';
+import { GROUND, LIMB, RISE } from './gl.js';
 
 const GLASS = [0.17, 0.13, 0.29];
 const TIRE = [0.1, 0.1, 0.13];
@@ -254,16 +254,68 @@ function saloon(arrow) {
 }
 
 // A passenger: a big round head on a small body. One unit is one phone point at the size the ring is drawn for.
-function person() {
+// `fine` makes it smoother, for passengers shown large.
+function person(fine = 1) {
   const mesh = new Mesh();
   for (const side of [-1, 1]) {
     const right = side > 0 ? 0 : 1;
-    mesh.ball([0, side * 3.4, 6.6], [5.3, 4.2, 6.6], { rows: 5, columns: 8, tone: (h) => 0.84 + 0.08 * h, paint: LIMB.LEG + right });
-    mesh.ball([1.4, side * 3.4, 2.7], [5.2, 4, 2.9], { rows: 4, columns: 8, tone: () => 0.86, paint: LIMB.LEG + right });
-    mesh.ball([0.6, side * 7.9, 15], [2.7, 2.5, 5], { rows: 5, columns: 7, tone: () => 0.95, paint: LIMB.ARM + right });
+    mesh.ball([0, side * 3.4, 6.6], [5.3, 4.2, 6.6], { rows: 5 * fine, columns: 8 * fine, tone: (h) => 0.84 + 0.08 * h, paint: LIMB.LEG + right });
+    mesh.ball([1.4, side * 3.4, 2.7], [5.2, 4, 2.9], { rows: 4 * fine, columns: 8 * fine, tone: () => 0.86, paint: LIMB.LEG + right });
+    mesh.ball([0.6, side * 7.9, 15], [2.7, 2.5, 5], { rows: 5 * fine, columns: 7 * fine, tone: () => 0.95, paint: LIMB.ARM + right });
   }
-  mesh.ball([0, 0, 12.6], [7.6, 8, 8.6], { rows: 5, columns: 9, tone: (h) => 0.82 + 0.18 * h });
-  mesh.ball([0.4, 0, 26], [9.4, 9.6, 9.6], { rows: 9, columns: 14, tone: (h) => 0.88 + 0.12 * h });
+  mesh.ball([0, 0, 12.6], [7.6, 8, 8.6], { rows: 5 * fine, columns: 9 * fine, tone: (h) => 0.82 + 0.18 * h });
+  mesh.ball([0.4, 0, 26], [9.4, 9.6, 9.6], { rows: 9 * fine, columns: 14 * fine, tone: (h) => 0.88 + 0.12 * h });
+  return mesh.done();
+}
+
+// A plump gold star with a pale rim that faces the viewer, turned by `roll`. One unit is its size from the middle to a tip.
+function star(roll = 0) {
+  const mesh = new Mesh();
+  const STEPS = 240;
+  const sharp = Array.from({ length: STEPS }, (_, i) => {
+    // The straight edge between a tip and the notch beside it.
+    const a = Math.abs((((i / STEPS) * 5 + 0.5) % 1) - 0.5) * ((Math.PI * 2) / 5);
+    const notch = 0.56;
+    const [nx, ny] = [notch * Math.cos(Math.PI / 5), notch * Math.sin(Math.PI / 5)];
+    return ny / (Math.sin(a) * (1 - nx) + Math.cos(a) * ny);
+  });
+  const soft = sharp.map((_, i) => {
+    let [sum, weight] = [0, 0];
+    for (let k = -14; k <= 14; k++) {
+      const g = Math.exp(-((k / 5.5) ** 2));
+      sum += sharp[(i + k + STEPS) % STEPS] * g;
+      weight += g;
+    }
+    return sum / weight;
+  });
+  // Across, up the screen and towards the viewer, turned into the ground's own directions.
+  const face = ([a, b, c]) => [a, -b * GROUND + c * RISE, b * RISE + c * GROUND];
+  const pillow = (grow, high, back, round, color, paint) => {
+    const at = (t, i) => {
+      const k = ((i % STEPS) + STEPS) % STEPS;
+      const angle = (i / STEPS) * Math.PI * 2 + Math.PI / 2 + roll;
+      const far = t * (soft[k] + grow);
+      return [Math.cos(angle) * far, Math.sin(angle) * far, back + high * (1 - t ** round) ** 0.5 * (0.62 + 0.38 * soft[k] * t + 0.38 * (1 - t))];
+    };
+    const ROWS = 9;
+    const COLUMNS = 80;
+    mesh.grid(ROWS, COLUMNS, (_a, _b, i, j) => {
+      const t = Math.sin(((i / ROWS) * Math.PI) / 2);
+      const k = (j / COLUMNS) * STEPS;
+      const p = at(t, k);
+      const [t0, t1] = [Math.max(0.001, t - 0.02), Math.min(0.9995, t + 0.02)];
+      const between = (a, b) => a.map((v, n) => v - b[n]);
+      const d = between(at(t1, k), at(t0, k));
+      const e = between(at(Math.max(0.05, t0), k + 1), at(Math.max(0.05, t0), k - 1));
+      let n = [d[1] * e[2] - d[2] * e[1], d[2] * e[0] - d[0] * e[2], d[0] * e[1] - d[1] * e[0]];
+      const size = Math.hypot(...n) || 1;
+      n = n.map((v) => (v / size) * (n[2] < 0 ? -1 : 1));
+      if (t < 0.01) n = [0, 0, 1];
+      return [face(p), face(n), color, paint];
+    });
+  };
+  pillow(0.13, 0.16, -0.12, 6, WHITE, 0);
+  pillow(0, 0.34, 0, 3.2, WHITE, 1);
   return mesh.done();
 }
 
@@ -381,5 +433,5 @@ let shapes = null;
 export const createShapes = () => (shapes ??= {
   s: saloon(false), m: van(false), l: coach(false),
   sArrow: saloon(true), mArrow: van(true), lArrow: coach(true),
-  person: person(), link: link(), tunnel: tunnel(), garage: garage(), cloud: cloud(), ice: ice(),
+  person: person(), toy: person(2), star: star(), starLeft: star(0.2), starRight: star(-0.2), link: link(), tunnel: tunnel(), garage: garage(), cloud: cloud(), ice: ice(),
 });

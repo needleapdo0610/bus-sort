@@ -1,7 +1,4 @@
-import { PALETTE, rgbOf } from './art.js';
 import { TIERS, tierOf } from './generator.js';
-import { SOFT_LIGHT } from './portrait.js';
-import { openStage } from './stage.js';
 
 const PAGE_SIZE = 20;
 export const LAST_LEVEL = 9999;
@@ -27,39 +24,12 @@ export function goalList(used) {
   });
 }
 
-// The picture on the title page: a coach, a hatchback and the people waiting for them.
-function paintHomeArt() {
-  const stage = openStage($('home-art'), { clear: true });
-  const paint = () => {
-    stage.resize(340, 190, Math.min(3, window.devicePixelRatio || 1) * (innerWidth > 480 ? 2 : 1));
-    const shadow = stage.picture('shadow', 64, 64, (ctx) => {
-      const fill = ctx.createRadialGradient(0, 0, 0, 0, 0, 32);
-      fill.addColorStop(0, 'rgba(20,30,70,.5)');
-      fill.addColorStop(1, 'rgba(20,30,70,0)');
-      ctx.fillStyle = fill;
-      ctx.fillRect(-32, -32, 64, 64);
-    });
-    const place = (name, x, y, heading, scale, color, width) => {
-      stage.drawPicture('ground', shadow, x, y + 2, { scaleX: width / 64, scaleY: (width * 0.55) / 64, flat: true });
-      stage.drawShape(name, x, y, 0, heading, scale, scale, scale, rgbOf(color));
-    };
-    [6, 1, 2, 3, 4, 5, 7, 0].forEach((color, i) => place('person', 30 + i * 40, 76 - (i % 2) * 12, Math.PI / 2, 1.5, PALETTE[color].person, 46));
-    place('l', 112, 150, 0.12, 9, PALETTE[2].bus, 230);
-    place('s', 266, 156, 0.3, 9, PALETTE[0].bus, 160);
-    stage.render(SOFT_LIGHT);
-  };
-  stage.onRestore = paint;
-  paint();
-}
-
-export function createScreens({ store, onPlay, onPickLevel, onClose }) {
+export function createScreens({ store, onPlay, onPickLevel, onMove }) {
   let page = 0;
   const totalStars = () => Object.values(store.stars).reduce((sum, stars) => sum + stars, 0);
 
   const show = (name) => {
     document.body.dataset.screen = name;
-    $('home').hidden = name !== 'home';
-    $('levels').hidden = name !== 'levels';
     $('home-stars').textContent = $('levels-stars').textContent = `★ ${totalStars()}`;
   };
 
@@ -96,6 +66,10 @@ export function createScreens({ store, onPlay, onPickLevel, onClose }) {
     isOpen: () => Boolean(document.body.dataset.screen),
     openHome() {
       show('home');
+      screens.refresh();
+      onMove('home');
+    },
+    refresh() {
       $('play-number').textContent = `第 ${store.number} 關`;
       $('newest').hidden = store.number === store.frontier;
       $('newest').textContent = `最新進度：第 ${store.frontier} 關`;
@@ -105,19 +79,14 @@ export function createScreens({ store, onPlay, onPickLevel, onClose }) {
     openLevels() {
       show('levels');
       turnTo(Math.floor((store.number - 1) / PAGE_SIZE));
+      onMove('field');
     },
     close() {
       delete document.body.dataset.screen;
-      $('home').hidden = $('levels').hidden = true;
-      onClose();
+      onMove('station');
     },
   };
 
-  try {
-    paintHomeArt();
-  } catch {
-    $('home-art').hidden = true;
-  }
   $('play').addEventListener('click', onPlay);
   $('newest').addEventListener('click', () => onPickLevel(store.frontier));
   $('choose').addEventListener('click', screens.openLevels);

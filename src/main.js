@@ -1,4 +1,4 @@
-import { BASE_SLOTS, Game, MAX_SLOTS, STATUS, adoptOldBoard, isUntouched } from './engine.js';
+import { BASE_SLOTS, Game, MAX_SLOTS, STATUS, VIP_SLOT, adoptOldBoard, isUntouched } from './engine.js';
 import { TIERS, generateLevel, levelSpec, tierOf } from './generator.js';
 import { kindIn, kindOf, needsGentle } from './schedule.js';
 import { LotMotion } from './lotmotion.js';
@@ -11,7 +11,7 @@ import { preventZoom } from './zoom.js';
 import { Renderer, SLOT_HEADING, pointOn, smoothPath, unitFor } from './render.js';
 import { Crowd, RUN, WALK_ROWS } from './crowd.js';
 import { GROUND } from './gl.js';
-import { celebrate } from './fireworks.js';
+import { World } from './world.js';
 import { setSoundEnabled, sounds, unlockAudio } from './audio.js';
 
 const SAVE_KEY = 'bus-sort-save-v1';
@@ -19,9 +19,6 @@ const BOARD_FORMAT = 5;
 const OLD_BOARD_FORMAT = 4;
 const TOP_SPEED = 3;
 const COMBO_TIME = 5000;
-const FINALE_TIME = 750;
-const STAR_DELAYS = [0.35, 0.6, 0.85];
-const JOURNEY = 10;
 
 // The pace of the game. Times are milliseconds; speeds are design units (a screen is 588 wide) per millisecond.
 const ROW_TIME = 247;
@@ -44,6 +41,8 @@ const REVERSE_TIME = 190;
 const TURN_TIME = 120;
 const EXIT_PAUSE = 70;
 const EXIT_ACCELERATION = 0.00067;
+// From the last seat taken until a bus stands on the road, ready to go.
+const LEAVE_TIME = FULL_PAUSE + REVERSE_TIME * 0.72 + TURN_TIME + EXIT_PAUSE;
 const SMOKE_GAP = 11;
 
 const FEATURE_TIPS = {
@@ -58,6 +57,12 @@ const FEATURE_TIPS = {
 
 const $ = (id) => document.getElementById(id);
 const renderer = new Renderer($('stage'));
+const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const world = new World(renderer, { calm: () => calmMotion.matches });
+renderer.onPaint = () => {
+  ahead = behind = null;
+  world.resize();
+};
 const previewLevel = Number(new URLSearchParams(location.search).get('level')) || 0;
 
 const store = readSave();
@@ -65,6 +70,11 @@ let game = null;
 let scene = null;
 let lastFrame = 0;
 let running = false;
+// The next level, laid out and painted before it is needed.
+let ahead = null;
+// What is left of the level before, while its last bus leads the way to this one.
+let behind = null;
+let dialogOpen = false;
 
 function readSave() {
   const fresh = { number: 1, sound: true, speed: 1, theme: 'light', boosters: 0, bestCombo: 0, stars: {}, seen: {} };
@@ -96,9 +106,13 @@ function writeStore() {
 
 const levelCache = new Map();
 let worker = null;
+let awaited = null;
 try {
   worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-  worker.onmessage = ({ data }) => data.level && levelCache.set(data.number, data.level);
+  worker.onmessage = ({ data }) => {
+    if (data.level) levelCache.set(data.number, data.level);
+    awaited?.(data);
+  };
   worker.onerror = () => (worker = null);
 } catch {
   worker = null;
@@ -107,8 +121,6 @@ try {
 const orderFor = (number) => ({ number, gentle: needsGentle(number, store.met) });
 
 function loadLevel(number) {
-  // A kind of car park counts as met once a level of it has been won.
-  if (game?.isWon()) store.met[kindIn(game.level)] = true;
   const order = orderFor(number);
   const ready = levelCache.get(number);
   const level = ready && Boolean(ready.gentle) === order.gentle ? ready : generateLevel(number, levelSpec(number, order));
@@ -117,18 +129,33 @@ function loadLevel(number) {
   return level;
 }
 
+// Laying out a level takes a moment, so it is done beside the picture, which goes on moving meanwhile.
+function whenReady(number, run) {
+  const ready = levelCache.get(number);
+  if (!worker || (ready && Boolean(ready.gentle) === orderFor(number).gentle)) return run();
+  const late = setTimeout(() => awaited?.({ number }), 4000);
+  awaited = (data) => {
+    if (data.number !== number) return;
+    clearTimeout(late);
+    awaited = null;
+    run();
+  };
+  worker.postMessage(orderFor(number));
+}
+
 const screens = createScreens({
   store,
-  onClose: () => wake(),
-  onPlay() {
-    if (scene.finished) startLevel(store.number);
-    else screens.close();
-  },
+  onPlay: () => screens.close(),
   onPickLevel: showLevelCard,
+  onMove(place) {
+    closeDialog();
+    world.go(place);
+    wake();
+  },
 });
 
 function boardTouched() {
-  return !scene.finished && (game.slots.some((id) => id >= 0) || game.waiting() < game.level.queue.length || store.boosters > 0);
+  return (game.slots.some((id) => id >= 0) || game.waiting() < game.level.queue.length || store.boosters > 0);
 }
 
 function showLevelCard(number) {
@@ -145,12 +172,51 @@ function showLevelCard(number) {
 }
 
 function startLevel(number, { restart = false } = {}) {
-  const level = restart ? game.level : loadLevel(number);
-  store.number = number;
+  if (restart) return playAgain();
+  whenReady(number, () => {
+    begin(new Game(loadLevel(number)));
+    store.number = number;
+    store.boosters = store.bestCombo = 0;
+    screens.close();
+    save();
+  });
+}
+
+// The same level once more, on the spot: buses that had left roll back to their places, and the people run to theirs.
+function playAgain() {
+  const before = scene;
+  const parked = new Map(game.slots.map((id, slot) => [id, { slot, count: game.slots.length }]).concat([[game.vip, { slot: VIP_SLOT, count: game.slots.length }]]).filter(([id]) => id >= 0));
+  const gone = game.level.cars.map((_, id) => game.status[id] !== STATUS.LOT);
+  const { level } = game;
   store.boosters = store.bestCombo = 0;
-  begin(new Game(level));
-  screens.close();
+  begin(new Game(level), before.crowd.people);
+  if (!calmMotion.matches) {
+    scene.returning = 0;
+    scene.entering = (id, pose) => rollBack(id, pose, gone[id], parked.get(id));
+  }
+  scene.confetti = before.confetti;
+  scene.puffs = before.puffs;
   save();
+}
+
+const RETURN_TIME = 520;
+function rollBack(id, pose, gone, bay) {
+  const start = ((id * 37) % 11) * 16;
+  const t = Math.min(1, Math.max(0, (scene.returning - start) / RETURN_TIME));
+  if (t >= 1 || !gone) return;
+  if (bay) {
+    // From its bay a bus is lifted back in an arc.
+    const from = renderer.slotPose(bay.slot, bay.count);
+    const ease = easeInOut(t);
+    Object.assign(pose, { x: from.x + (pose.x - from.x) * ease, y: from.y + (pose.y - from.y) * ease, z: (pose.z ?? 0) + Math.sin(t * Math.PI) * 90 * renderer.u, heading: turnTo(from.heading, pose.heading, ease), scale: from.scale + (pose.scale - from.scale) * ease });
+    return;
+  }
+  // The others come in from the edge that takes them past nobody: forwards from below and from the sides, backwards if they look down.
+  const down = Math.sin(pose.heading) > 0.4;
+  const across = Math.abs(Math.sin(pose.heading)) <= 0.4;
+  const far = (1 - t) ** 2.4 * (across ? renderer.width : renderer.height) * (down ? -1 : 1);
+  pose.x -= Math.cos(pose.heading) * far;
+  pose.y -= Math.sin(pose.heading) * far * GROUND;
 }
 
 function resumeSavedBoard() {
@@ -173,25 +239,76 @@ function resumeSavedBoard() {
   return true;
 }
 
-function begin(nextGame) {
-  game = nextGame;
-  game.settleTransit();
-  if (game.head === 0 && game.ring.every((color) => color < 0)) game.fillRing();
-  scene = {
-    game, time: 0, beltTime: 0, ringPhase: 0, settled: false, nudges: new Map(), bumps: [], movers: [], leaving: [], walkers: [], boarding: new Map(),
-    puffs: [], confetti: [], ripples: [], combo: 0, lastFull: -Infinity, picking: false, hintCar: -1, beltCalls: [], hurry: 1, hold: null, finished: false, settles: new Map(), shoves: [],
+function makeScene(nextGame) {
+  nextGame.settleTransit();
+  if (nextGame.head === 0 && nextGame.ring.every((color) => color < 0)) nextGame.fillRing();
+  return {
+    game: nextGame, time: 0, beltTime: 0, ringPhase: 0, settled: false, nudges: new Map(), bumps: [], movers: [], leaving: [], walkers: [], boarding: new Map(),
+    puffs: [], confetti: [], ripples: [], combo: 0, lastFull: -Infinity, picking: false, hintCar: -1, beltCalls: [], hurry: 1, hold: null, settles: new Map(), shoves: [],
   };
+}
+
+// `people` are the ones who stand there already and run to their new places.
+function begin(nextGame, people) {
+  scene = makeScene(nextGame);
+  game = nextGame;
+  behind = ahead = null;
   setPicking(false);
   closeDialog();
   renderer.motion = scene.motion = null;
+  world.changeTo(game.level.number);
   layout();
-  scene.crowd = new Crowd(game, renderer);
+  scene.crowd = new Crowd(game, renderer, people);
   renderer.motion = scene.motion = new LotMotion(game, renderer);
   updateHud();
-  replay($('title'), 'arrive');
+  if (!people) replay($('title'), 'arrive');
   introduce();
   wake();
 }
+
+// Lays out and paints the next level in a quiet moment, so that the way there never has to wait for it.
+const QUIET = 500;
+function lookAhead(now = false) {
+  const number = game.level.number + 1;
+  if (ahead?.number === number || (!now && (world.ride || world.trip || scene.hold))) return;
+  const calm = !scene.movers.length && !scene.walkers.length && !scene.leaving.length && scene.time - (scene.touched ?? 0) > QUIET;
+  if (!calm && !game.isWon()) return;
+  const order = orderNext(number);
+  let level = levelCache.get(number);
+  // The worker is still busy with it, unless there is none or this level is over.
+  if (!level || Boolean(level.gentle) !== order.gentle) {
+    if (worker && !game.isWon() && !scene.askedAhead) {
+      scene.askedAhead = true;
+      if (level) worker.postMessage(order);
+    }
+    if (worker && !game.isWon()) return;
+    level = generateLevel(number, levelSpec(number, order));
+    levelCache.set(number, level);
+  }
+  if (ahead?.level !== level) {
+    // One step at a time, so that no single picture is late.
+    renderer.stage.tidy();
+    ahead = { level, number: 0, lot: renderer.prepareLot(level) };
+    return;
+  }
+  if (!ahead.scene) {
+    const next = makeScene(new Game(level));
+    next.crowd = new Crowd(next.game, renderer);
+    next.motion = new LotMotion(next.game, ahead.lot);
+    next.crowd.update(0, 0, 0);
+    next.crowd.update(4000, 0, 0);
+    ahead.scene = next;
+    world.prepareStreet(number);
+    return;
+  }
+  // Drawn once out of sight: whatever it needs in small pictures is there from then on.
+  world.warm(number, game.level.number % 10 === 0);
+  renderer.drawStation(ahead.scene, { lot: ahead.lot, x: renderer.width * 40 });
+  ahead.number = number;
+}
+
+// As it will be once the present level has been won.
+const orderNext = (number) => ({ number, gentle: needsGentle(number, { ...store.met, [kindIn(game.level)]: true }) });
 
 function introduce() {
   const number = game.level.number;
@@ -237,15 +354,12 @@ function measureScreen() {
   root.style.setProperty('--u', `${unitFor(width / zoom, height / zoom, split / zoom) * zoom}px`);
   const enlarge = (name, designWidth, designHeight) =>
     root.style.setProperty(name, wide ? between(0.5, Math.min(width / designWidth, height / designHeight), 3) : zoom);
-  enlarge('--home-zoom', 860, 520);
   enlarge('--levels-zoom', 780, 610);
   enlarge('--card-zoom', 480, 700);
-  enlarge('--win-zoom', 480, 820);
   root.style.setProperty('--column', `${width - split}px`);
   root.style.setProperty('--split', `${split}px`);
   return { width: width / zoom, height: height / zoom, zoom, split: split / zoom };
 }
-const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const SETTLE_TIME = 420;
 const SHOVE_TIME = 280;
 
@@ -269,6 +383,7 @@ function layout() {
   view = measureScreen();
   if (!game || sideways.matches) return;
   renderer.layout({ ...view, bottom: $('tools').getBoundingClientRect().top / view.zoom }, game.level);
+  document.documentElement.style.setProperty('--street', `${world.long * view.zoom}px`);
   wake();
 }
 
@@ -303,7 +418,6 @@ function applyTheme() {
 function openDialog({ title, body, actions, mood = '', showGoals = false, goals, toggles = [] }) {
   $('toggles').hidden = !toggles.length;
   $('toggles').replaceChildren(...toggles.map(toggleButton));
-  $('dialog-close').hidden = mood === 'win';
   $('goals').hidden = !showGoals;
   $('goals').replaceChildren(...goalList(goals));
   $('overlay').dataset.mood = mood;
@@ -322,7 +436,17 @@ function openDialog({ title, body, actions, mood = '', showGoals = false, goals,
     }),
   );
   $('overlay').hidden = false;
+  $('overlay').classList.remove('leaving');
+  clearTimeout(leavingTimer);
+  dialogOpen = true;
+  // The camera looks down a little, and the board stands on the open ground there.
+  world.leanTo = world.at === 'field' ? 0 : ($('dialog').offsetHeight * boardZoom() * 0.62) / view.zoom;
+  world.touch();
+  wake();
 }
+
+const boardZoom = () => Number(getComputedStyle($('dialog')).zoom) || 1;
+let leavingTimer = 0;
 
 function toggleButton({ label, icon, on, run }) {
   const button = document.createElement('button');
@@ -340,7 +464,13 @@ function toggleButton({ label, icon, on, run }) {
 }
 
 function closeDialog() {
-  $('overlay').hidden = true;
+  if (!dialogOpen) return;
+  dialogOpen = false;
+  world.leanTo = 0;
+  $('overlay').classList.add('leaving');
+  clearTimeout(leavingTimer);
+  leavingTimer = setTimeout(() => ($('overlay').hidden = true), 220);
+  wake();
 }
 
 // What stands in the way of a bus on the conveyor belt at the spot it has reached.
@@ -596,9 +726,9 @@ function celebrateFullCar({ pose }) {
 }
 
 // A full bus waits a moment in its smoke, backs out, swings round and rolls away to the right, slowly at first.
-function advanceLeaving(car, dt) {
+function advanceLeaving(car, dt, end = renderer.width + 60 * renderer.u) {
   const { u } = renderer;
-  const slot = renderer.slotPose(car.slot, game.slots.length);
+  const slot = renderer.slotPose(car.slot, car.slots);
   const { pose } = car;
   if (scene.boarding.get(car.id)) {
     Object.assign(pose, slot);
@@ -612,13 +742,13 @@ function advanceLeaving(car, dt) {
   const corner = renderer.approach(slot, renderer.outLane);
   const back = easeInOut(Math.max(0, Math.min(1, (car.t - FULL_PAUSE) / REVERSE_TIME)));
   const turn = easeInOut(Math.max(0, Math.min(1, (car.t - FULL_PAUSE - REVERSE_TIME * 0.72) / TURN_TIME)));
-  const driving = Math.max(0, car.t - FULL_PAUSE - REVERSE_TIME * 0.72 - TURN_TIME - EXIT_PAUSE);
+  const driving = Math.max(0, car.t - LEAVE_TIME);
   const before = { x: pose.x, y: pose.y };
   pose.x = slot.x + (corner.x - slot.x) * back + 0.5 * EXIT_ACCELERATION * u * driving * driving;
   pose.y = slot.y + (corner.y - slot.y) * back;
   pose.heading = turnTo(SLOT_HEADING, 0, turn);
   if (back > 0) trailSmoke(car, Math.hypot(pose.x - before.x, pose.y - before.y));
-  return pose.x > renderer.width + 60 * u;
+  return pose.x > end;
 }
 
 function turnRing() {
@@ -643,7 +773,7 @@ function sendWalkers(boarded) {
       t: 0, path: null, x: person?.x ?? spot.x, y: person?.y ?? spot.y, z: 0, size: 1, heading: person?.heading ?? spot.heading, seed: place, step: person?.step ?? 0, stride: person?.stride ?? 0,
     });
     scene.boarding.set(id, (scene.boarding.get(id) ?? 0) + 1);
-    if (full) scene.leaving.push({ id, slot, t: 0, smoked: 0, pose: { ...renderer.slotPose(slot, game.slots.length) } });
+    if (full) scene.leaving.push({ id, slot, slots: game.slots.length, t: 0, smoked: 0, pose: { ...renderer.slotPose(slot, game.slots.length) } });
   }
   if (!boarded.length) return;
   scene.settled = false;
@@ -714,9 +844,31 @@ function advanceRing(dt) {
   }
 }
 
+// Smoke and scraps of paper, which outlast the level they belong to.
+function driftAway(scene, dt) {
+  scene.puffs = scene.puffs.filter((p) => {
+    p.age += dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.z += p.rise * dt;
+    return p.age < p.life;
+  });
+  scene.confetti = scene.confetti.filter((c) => {
+    const drag = 0.996 ** dt;
+    c.vx *= drag;
+    c.vy = c.vy * drag + dt * 0.00016 * renderer.u;
+    c.x += c.vx * dt;
+    c.y += c.vy * dt;
+    c.spin += dt * c.turn;
+    c.life -= dt;
+    return c.life > 0;
+  });
+}
+
 function update(dt) {
   scene.time += dt;
   scene.beltTime += dt;
+  if (scene.returning !== undefined && (scene.returning += dt) > RETURN_TIME + 200) delete scene.entering;
   scene.motion.update(dt);
   answerBeltCalls();
   scene.movers = scene.movers.filter((mover) => {
@@ -731,13 +883,7 @@ function update(dt) {
   scene.crowd.update(dt, scene.ringPhase, (dt * scene.hurry) / ROW_TIME);
   scene.walkers = scene.walkers.filter((walker) => advanceWalker(walker, dt));
   scene.leaving = scene.leaving.filter((car) => !advanceLeaving(car, dt));
-  scene.puffs = scene.puffs.filter((p) => {
-    p.age += dt;
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.z += p.rise * dt;
-    return p.age < p.life;
-  });
+  driftAway(scene, dt);
   scene.ripples = scene.ripples.filter((ripple) => (ripple.age += dt) < ripple.life);
   for (const [id, bounce] of scene.settles) {
     bounce.age += dt;
@@ -750,81 +896,63 @@ function update(dt) {
     scene.nudges.set(bump.id, Math.sin(Math.min(1, bump.t) * Math.PI) * bump.reach);
     return bump.t < 1;
   });
-  scene.confetti = scene.confetti.filter((c) => {
-    const drag = 0.996 ** dt;
-    c.vx *= drag;
-    c.vy = c.vy * drag + dt * 0.00016 * renderer.u;
-    c.x += c.vx * dt;
-    c.y += c.vy * dt;
-    c.spin += dt * c.turn;
-    c.life -= dt;
-    return c.life > 0;
-  });
-
   const calm = !scene.movers.length && !scene.walkers.length && !scene.leaving.length;
-  if (calm && !scene.settled && !scene.finished && !game.canBoard() && !game.canEnter()) {
+  if (calm && !scene.settled && !game.isWon() && !game.canBoard() && !game.canEnter()) {
     scene.settled = true;
     save();
   }
   // The ring keeps turning when nobody on it can board any more, so the queue button draws attention instead.
-  $('sort').classList.toggle('needed', calm && !scene.finished && game.isStuck() && game.hasParked());
-  if (calm && !scene.finished && game.isWon()) finishLevel();
+  $('sort').classList.toggle('needed', calm && game.isStuck() && game.hasParked());
+  // The way to the next level begins the moment the last bus stands on the road.
+  if (game.isWon() && !scene.movers.length && !scene.walkers.length && scene.leaving.every(({ t }) => t >= LEAVE_TIME)) setOff();
 }
 
-function finishLevel() {
-  scene.finished = true;
-  sounds.win();
+// The level is won. The win is written down first; then the camera follows the last bus to the next stop.
+function setOff() {
+  while (ahead?.number !== game.level.number + 1) lookAhead(true);
   const { number } = game.level;
-  const { boosters, bestCombo } = store;
+  const stars = starsFor(store.boosters);
+  const last = scene.leaving.slice().sort((a, b) => a.t - b.t || a.pose.x - b.pose.x)[0];
+  const lot = { level: renderer.level, motion: renderer.motion, u: renderer.u, scale: renderer.scale, originX: renderer.originX, originY: renderer.originY, around: renderer.around, lotArea: renderer.lotArea };
+  store.met[kindIn(game.level)] = true;
   store.number = number + 1;
-  store.stars[number] = Math.max(store.stars[number] ?? 0, starsFor(boosters));
+  store.stars[number] = Math.max(store.stars[number] ?? 0, stars);
   if (number === store.frontier) store.frontier += 1;
   while (store.stars[store.frontier]) store.frontier += 1;
-  store.level = store.state = undefined;
-  writeStore();
-  for (const x of [0.12, 0.5, 0.88]) burstConfetti(renderer.width * x, renderer.slotLine.y, 45, { reach: 2.6, rise: 0.3, size: 1.5 });
-  const ending = scene;
-  setTimeout(() => scene === ending && showWin({ number, boosters, bestCombo }), FINALE_TIME);
+  store.boosters = store.bestCombo = 0;
+  scene.leaving = scene.leaving.filter((car) => car !== last);
+  const bus = { ...game.level.cars[last.id], color: game.colors[last.id], pose: last.pose };
+  const impatient = Boolean(scene.hold);
+  behind = scene;
+  behind.hold = null;
+  world.startRide({ old: scene, lot, bus, stars, number, colors: [...new Set(game.colors)] });
+  if (impatient) world.hurry();
+  scene = ahead.scene;
+  game = scene.game;
+  renderer.adopt(ahead.lot);
+  renderer.motion = scene.motion;
+  ahead = null;
+  levelCache.clear();
+  worker?.postMessage(orderNext(number + 2));
+  $('sort').classList.remove('needed');
+  $('tip').hidden = true;
+  sounds.win();
+  save();
 }
 
-function showWin({ number, boosters, bestCombo }) {
-  const { tier, cars } = game.level;
-  const stars = starsFor(boosters);
-  openDialog({
-    mood: 'win',
-    title: '過關！',
-    body: `第 ${number} 關（${TIERS[tier]}）${boosters ? `用了 ${boosters} 次道具` : '全靠自己解開！'}`,
-    actions: [
-      { label: '下一關', primary: true, run: () => startLevel(number + 1) },
-      stars < 3 ? { label: '再挑戰 3 星', run: restart } : { label: '回主畫面', run: screens.openHome },
-      { label: '選擇關卡', run: screens.openLevels },
-    ],
-  });
-  $('stars').setAttribute('aria-label', `${stars} 顆星`);
-  [...$('stars').children].forEach((star, i) => {
-    star.classList.toggle('earned', i < stars);
-    star.style.setProperty('--delay', `${STAR_DELAYS[i]}s`);
-    if (i < stars) sounds.star(i, STAR_DELAYS[i] + 0.15);
-  });
-  const facts = [['載客', game.level.queue.length], ['出車', cars.length], ['最高連發', Math.max(1, bestCombo)]];
-  $('facts').replaceChildren(...facts.map(([label, value]) => {
-    const fact = document.createElement('div');
-    const figure = document.createElement('b');
-    figure.textContent = value;
-    fact.append(figure, label);
-    return fact;
-  }));
-  const reached = ((number - 1) % JOURNEY) + 1;
-  $('journey').replaceChildren(...Array.from({ length: JOURNEY }, (_, i) => {
-    const stop = document.createElement('i');
-    stop.className = i + 1 < reached ? 'passed' : i + 1 === reached ? 'passed latest' : '';
-    return stop;
-  }));
-  $('journey-text').textContent = reached === JOURNEY ? '這一段全部完成，進入下一段！' : `再過 ${JOURNEY - reached} 關，完成這一段`;
-  celebrate($('fireworks'));
+function arrive() {
+  behind = null;
+  introduce();
+}
+
+// The number on the way turns over like a sign.
+function turnSign() {
+  updateHud();
+  replay($('title'), 'turn');
 }
 
 const restart = () => startLevel(game.level.number, { restart: !game.level.old });
+
 
 function toggleSound() {
   store.sound = !store.sound;
@@ -877,7 +1005,12 @@ function offerRestore(text) {
 function restore(progress) {
   mergeProgress(store, progress);
   if (boardTouched()) writeStore();
-  else startLevel(store.frontier);
+  else {
+    begin(new Game(loadLevel(store.frontier)));
+    store.number = store.frontier;
+    store.boosters = store.bestCombo = 0;
+    save();
+  }
   screens.openHome();
 }
 
@@ -906,7 +1039,7 @@ function openMenu() {
       { label: () => (store.theme === 'dark' ? '外觀：深色' : '外觀：淺色'), icon: () => svgIcon(ICONS.theme(store.theme === 'dark')), on: () => true, run: toggleTheme },
       { label: () => `速度 ${store.speed} 倍`, icon: () => `<b>x${store.speed}</b>`, on: () => true, run: nextSpeed },
     ],
-    actions: [{ label: '回主畫面', primary: true, run: screens.openHome }, { label: '選擇關卡', run: screens.openLevels }, { label: '重玩這關', run: restart }],
+    actions: [{ label: '繼續玩', primary: true }, { label: '重玩這關', run: restart }, { label: '選擇關卡', run: screens.openLevels }, { label: '回主畫面', run: screens.openHome }],
   });
 }
 
@@ -915,12 +1048,8 @@ function nextSpeed() {
   writeStore();
 }
 
-function isBusy() {
-  return !scene.finished || scene.movers.length || scene.walkers.length || scene.leaving.length || scene.puffs.length || scene.confetti.length || scene.ripples.length;
-}
-
 function wake() {
-  if (running || !scene || !renderer.ready || sideways.matches || screens.isOpen()) return;
+  if (running || !scene || !renderer.ready || sideways.matches) return;
   running = true;
   lastFrame = performance.now();
   requestAnimationFrame(frame);
@@ -930,40 +1059,68 @@ function letGo() {
   if (scene) scene.hold = null;
 }
 
+const moves = { star: (i) => sounds.star(i, 0), sign: turnSign, arrive: () => behind && arrive() };
+
 function frame(now) {
-  if (sideways.matches || screens.isOpen()) {
+  if (sideways.matches) {
     letGo();
     running = false;
     return;
   }
-  const dt = Math.min(50, now - lastFrame);
+  const dt = Math.max(0, Math.min(50, now - lastFrame));
   lastFrame = now;
-  if (!$('overlay').hidden || scene.finished) letGo();
+  // An open dialog and the other places of the world hold the game still. The way to the next stop goes on by itself.
+  const playing = !dialogOpen && world.at === 'station';
+  if (!playing) letGo();
   if (scene.hold) scene.hold.age += dt;
-  // An open dialog holds the game still.
-  if ($('overlay').hidden || scene.finished) for (let i = 0; i < store.speed; i++) update(Math.max(0, dt));
-  renderer.drawScene(scene);
-  if (isBusy()) requestAnimationFrame(frame);
-  else {
-    running = false;
-    if (!scene.finished) save();
+  if (playing) for (let i = 0; i < store.speed; i++) update(dt);
+  if (behind) {
+    behind.leaving = behind.leaving.filter((car) => !advanceLeaving(car, dt, renderer.split ? renderer.width + 40 * renderer.u : world.way + renderer.width));
+    driftAway(behind, dt);
+  }
+  world.update(dt * (world.ride ? 1 + 0.25 * (store.speed - 1) : 1), moves);
+  if (playing) lookAhead();
+  placePages();
+  world.draw(scene);
+  if (playing || world.busy || behind) requestAnimationFrame(frame);
+  else running = false;
+}
+
+// The pages of the title and of the levels stand in the world as well and move past the camera with it.
+function placePages() {
+  for (const [id, place] of [['home', 'home'], ['levels', 'field']]) {
+    const page = $(id);
+    const { x, y, veil } = world.away(place);
+    const seen = Math.abs(x) < renderer.width && Math.abs(y) < renderer.height && (world.at === place || world.trip);
+    if (page.hidden === seen) page.hidden = !seen;
+    if (!seen) continue;
+    const lean = place === 'home' ? world.lean : 0;
+    page.style.transform = x || y || lean ? `translate3d(${(x * view.zoom).toFixed(1)}px, ${((y - lean) * view.zoom).toFixed(1)}px, 0)` : '';
+    page.style.opacity = veil ? 1 - veil : '';
   }
 }
 
+addEventListener('pointerdown', () => {
+  world.touch();
+  wake();
+}, { capture: true });
 $('stage').addEventListener('pointerdown', (event) => {
   unlockAudio();
   // A second finger ends the hurry, whatever it touches.
   letGo();
-  if (!scene || scene.finished) return;
-  if (event.button > 0) return;
-  const [x, y] = [event.clientX / view.zoom, event.clientY / view.zoom];
+  if (!scene || event.button > 0) return;
+  if (dialogOpen || world.at !== 'station') return;
+  const [x, y] = world.toWorld(event.clientX / view.zoom, event.clientY / view.zoom);
+  // On the way a tap means: faster. As soon as a bus of the next stop can be seen, it can be tapped as well.
+  world.hurry();
+  if (!world.open) return;
+  scene.touched = scene.time;
   scene.ripples.push({ x, y, age: 0, life: 620 });
-  wake();
   const id = renderer.carAt(game, x, y, scene.beltTime);
   if (id >= 0) tapCar(id);
   else if (renderer.spareSlotAt(game, x, y)) tools['add-slot']();
   else if (scene.picking) setPicking(false);
-  else if (event.isPrimary !== false && $('overlay').hidden && !renderer.bayAt(game, x, y)) scene.hold = { pointer: event.pointerId, x, y, age: 0 };
+  else if (event.isPrimary !== false && !world.ride && !world.trip && !renderer.bayAt(game, x, y)) scene.hold = { pointer: event.pointerId, x, y, age: 0 };
 });
 addEventListener('pointermove', (event) => {
   const hold = scene?.hold;
@@ -982,31 +1139,39 @@ $('stage').addEventListener('touchstart', (event) => {
 }, { passive: false });
 $('stage').addEventListener('pointermove', (event) => {
   if (event.pointerType !== 'mouse' || !scene || !view) return;
-  const [x, y] = [event.clientX / view.zoom, event.clientY / view.zoom];
-  const clickable = !scene.finished && (renderer.carAt(game, x, y, scene.beltTime) >= 0 || renderer.spareSlotAt(game, x, y));
+  const [x, y] = world.toWorld(event.clientX / view.zoom, event.clientY / view.zoom);
+  const clickable = !dialogOpen && world.at === 'station' && world.open && (renderer.carAt(game, x, y, scene.beltTime) >= 0 || renderer.spareSlotAt(game, x, y));
   $('stage').style.cursor = clickable ? 'pointer' : '';
 });
 for (const [id, run] of Object.entries(tools)) {
   $(id).addEventListener('click', () => {
     unlockAudio();
-    if (!scene.finished) run();
+    // On the way to the next stop there is nothing to use them on yet, and they would cost it a star.
+    if (!world.open) return world.hurry();
+    if (!dialogOpen) run();
   });
 }
 $('menu').addEventListener('click', () => {
   unlockAudio();
-  if (!scene.finished) openMenu();
+  if (dialogOpen) closeDialog();
+  else openMenu();
 });
 $('dialog-close').addEventListener('click', closeDialog);
+// Beside the board is the game: a tap there goes back to it.
+$('overlay').addEventListener('pointerdown', (event) => event.target === $('overlay') && closeDialog());
 for (const [id, toggle] of [['home-sound', toggleSound], ['home-theme', toggleTheme]]) {
   $(id).addEventListener('click', () => {
     unlockAudio();
     toggle();
-    screens.openHome();
+    screens.refresh();
+    world.touch();
+    wake();
   });
 }
 $('restart').addEventListener('click', () => {
   unlockAudio();
-  if (scene.finished) return;
+  if (!world.open || dialogOpen) return world.hurry();
+  if (!boardTouched()) return restart();
   openDialog({ title: '重玩這關？', body: '這關會從頭開始', actions: [{ label: '重玩', primary: true, run: restart }, { label: '繼續玩' }] });
 });
 addEventListener('resize', () => {
@@ -1022,7 +1187,7 @@ addEventListener('resize', () => {
   }
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && scene && !scene.finished) save();
+  if (document.hidden && scene) save();
   if (!document.hidden) navigator.serviceWorker?.getRegistration().then((registration) => registration?.update()).catch(() => {});
 });
 $('backup').addEventListener('click', openBackup);
@@ -1046,9 +1211,18 @@ if (store.theme !== 'dark') store.theme = 'light';
 applyTheme();
 setSoundEnabled(store.sound);
 if (![1, 2, TOP_SPEED].includes(store.speed)) store.speed = 1;
-if (previewLevel) startLevel(previewLevel);
-else {
-  if (!resumeSavedBoard()) startLevel(store.number);
+const open = (number) => {
+  begin(new Game(loadLevel(number)));
+  store.number = number;
+  store.boosters = store.bestCombo = 0;
+  save();
+};
+if (previewLevel) {
+  open(previewLevel);
+  world.put('station');
+} else {
+  if (!resumeSavedBoard()) open(store.number);
+  world.put('home');
   screens.openHome();
   writeStore();
   offerLinkedBackup();
@@ -1057,7 +1231,7 @@ else {
 if ('serviceWorker' in navigator) {
   let updated = false;
   const wasInstalled = Boolean(navigator.serviceWorker.controller);
-  const refresh = () => updated && document.body.dataset.screen === 'home' && $('overlay').hidden && location.reload();
+  const refresh = () => updated && document.body.dataset.screen === 'home' && !dialogOpen && location.reload();
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     updated = wasInstalled;
     refresh();

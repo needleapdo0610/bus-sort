@@ -15,7 +15,7 @@ const LOOKS = {
 };
 export const lookOf = (theme) => LOOKS[theme] ?? LOOKS.light;
 
-function shaded(ctx, x0, y0, x1, y1, colors) {
+export function shaded(ctx, x0, y0, x1, y1, colors) {
   const fill = ctx.createLinearGradient(x0, y0, x1, y1);
   colors.forEach((color, i) => fill.addColorStop(colors.length > 1 ? i / (colors.length - 1) : 0, color));
   return fill;
@@ -37,7 +37,7 @@ function arc(cx, cy, rx, ry, from, to) {
 }
 
 // A round white rail standing on the ground: its shadow, its shaded side, then its lit top.
-function kerb(ctx, points, look, u, width = 6.5) {
+export function kerb(ctx, points, look, u, width = 6.5) {
   ctx.lineCap = ctx.lineJoin = 'round';
   for (const [color, dx, dy, wide] of [[look.shadow, 1.5, 4.5, width + 2], [look.kerbSide, 0, 1.2, width], [look.kerb, 0, -1, width - 1]]) {
     ctx.save();
@@ -50,7 +50,7 @@ function kerb(ctx, points, look, u, width = 6.5) {
   }
 }
 
-function paintTiles(ctx, left, width, height, u, look) {
+export function paintTiles(ctx, left, width, height, u, look) {
   ctx.fillStyle = shaded(ctx, 0, 0, 0, height, look.tile);
   ctx.fillRect(left, 0, width, height);
   const middle = left + width / 2;
@@ -107,7 +107,7 @@ function paintLamp(ctx, x, y, side, u, look) {
   ctx.restore();
 }
 
-function paintPlant(ctx, x, y, u, look) {
+export function paintPlant(ctx, x, y, u, look) {
   const oval = (dx, dy, rx, ry, fill) => {
     ctx.beginPath();
     ctx.ellipse(x + dx * u, y + dy * u, rx * u, ry * u, 0, 0, Math.PI * 2);
@@ -131,7 +131,7 @@ function paintPlant(ctx, x, y, u, look) {
 }
 
 // Where the top edge of the yard runs: level under the ring, falling away to both sides of the screen.
-function yardEdge({ left, right, cx, u, yardTop }) {
+export function yardEdge({ left, right, cx, u, yardTop }) {
   const at = (dx, dy) => ({ x: cx + dx * u, y: yardTop + dy * u });
   const points = [{ x: Math.min(left, cx - 294 * u) - 20, y: yardTop + 144 * u }, at(-294, 110), at(-245, 28)];
   const curve = (a, b, c) => {
@@ -243,7 +243,7 @@ export function paintBackdrop(ctx, { width, height, u, ring, roads, yardTop, yar
   ctx.fillRect(0, yardBottom - 4 * u, width, 5 * u);
 }
 
-function paintLot(ctx, x, y, width, height, look) {
+export function paintLot(ctx, x, y, width, height, look) {
   ctx.fillStyle = shaded(ctx, 0, y, 0, y + height, look.lot);
   ctx.fillRect(x, y, width, height);
 }

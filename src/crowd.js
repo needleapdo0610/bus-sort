@@ -12,10 +12,12 @@ const POP_TIME = 260;
 const EMPTY = [];
 
 export class Crowd {
-  constructor(game, renderer) {
+  // `people` are the ones already standing about, who run to the first places instead of new ones appearing there.
+  constructor(game, renderer, people = EMPTY) {
     this.game = game;
     this.renderer = renderer;
     this.gather();
+    this.spare = people.filter((person) => person.pop === 1);
   }
 
   // Everybody pops up at their place in a quick wave, around the ring and then up the queues.
@@ -28,6 +30,8 @@ export class Crowd {
   }
 
   newcomer(at, delay) {
+    const known = this.spare?.pop();
+    if (known) return { ...known, born: -POP_TIME };
     return { x: at.x, y: at.y, dx: 0, dy: 0, step: Math.random(), stride: 0, pop: 0, born: this.age + delay, heading: at.heading };
   }
 
@@ -118,5 +122,6 @@ export class Crowd {
     if (game.fromLeft()) line('left', game.head, leftEnd);
     line('right', leftEnd, game.queue.length);
     this.people = people;
+    this.spare = null;
   }
 }

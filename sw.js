@@ -1,8 +1,8 @@
-const CACHE = 'bus-sort-28';
+const CACHE = 'bus-sort-29';
 const FILES = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
-  'src/main.js', 'src/render.js', 'src/art.js', 'src/fireworks.js', 'src/portrait.js', 'src/gl.js', 'src/soft.js', 'src/stage.js', 'src/models.js', 'src/backdrop.js', 'src/crowd.js', 'src/engine.js', 'src/geometry.js', 'src/generator.js', 'src/schedule.js', 'src/lots.js', 'src/lotart.js', 'src/lotshapes.js', 'src/lotmotion.js',
+  'src/main.js', 'src/render.js', 'src/art.js', 'src/world.js', 'src/street.js', 'src/letters.js', 'src/gl.js', 'src/soft.js', 'src/stage.js', 'src/models.js', 'src/backdrop.js', 'src/crowd.js', 'src/engine.js', 'src/geometry.js', 'src/generator.js', 'src/schedule.js', 'src/lots.js', 'src/lotart.js', 'src/lotshapes.js', 'src/lotmotion.js',
   'src/bots.js', 'src/rng.js', 'src/audio.js', 'src/zoom.js', 'src/screens.js', 'src/backup.js', 'src/worker.js',
 ];
 

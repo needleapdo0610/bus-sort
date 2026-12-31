@@ -17,6 +17,10 @@ export class SoftStage {
     this.pictures = new Map();
     this.layers = { ground: [], solid: [], top: [] };
     this.backdrop = null;
+    this.others = {};
+    this.scenery = null;
+    this.offset = 0;
+    this.camera = null;
     this.sheets = new Map();
     this.laid = [];
   }
@@ -29,8 +33,9 @@ export class SoftStage {
     this.pictures.clear();
   }
 
-  setBackdrop(canvas) {
-    this.backdrop = canvas;
+  setBackdrop(canvas, name) {
+    if (name) this.others[name] = canvas;
+    else this.backdrop = canvas;
   }
 
   setSheet(key, canvas) {
@@ -42,7 +47,7 @@ export class SoftStage {
   }
 
   drawSheet(key, x, y, width, height, alpha = 1) {
-    if (this.sheets.has(key)) this.laid.push({ key, x, y, width, height, alpha });
+    if (this.sheets.has(key)) this.laid.push({ key, x: x + this.offset, y, width, height, alpha });
   }
 
   tidy() {
@@ -64,17 +69,17 @@ export class SoftStage {
   }
 
   drawPicture(layer, entry, x, y, { scaleX = 1, scaleY = scaleX, turn = 0, alpha = 1, flat = false } = {}) {
-    this.layers[layer].push({ entry, x, y, scaleX, scaleY, turn, alpha, flat });
+    this.layers[layer].push({ entry, x: x + this.offset, y, scaleX, scaleY, turn, alpha, flat });
   }
 
   drawShape(name, x, y, z, heading, sx, sy, sz, color, { alpha = 1, step = 0, stride = 0 } = {}) {
     // The tunnels stand over the belt they swallow, and ice over the bus it holds.
-    const over = name === 'tunnel' ? 12 * sy : name === 'ice' || name === 'link' ? 0.5 : 0;
-    this.layers.solid.push({ name, x, y, z, heading, sx, sy, sz, color, alpha, step, stride, near: y + over });
+    const over = name === 'tunnel' ? 12 * sy : name.startsWith('star') ? 400 : name === 'ice' || name === 'link' ? 0.5 : 0;
+    this.layers.solid.push({ name, x: x + this.offset, y, z, heading, sx, sy, sz, color, alpha, step, stride, near: y + over });
   }
 
   stamp({ name, heading, sx, sy, sz, color, alpha, step: round, stride }) {
-    if (name === 'person') return this.stampPerson({ heading, size: sx, color, alpha, round, stride });
+    if (name === 'person' || name === 'toy') return this.stampPerson({ name, heading, size: sx, color, alpha, round, stride });
     const turn = ((Math.round((heading / (Math.PI * 2)) * TURNS) % TURNS) + TURNS) % TURNS;
     // Small changes of size reuse the nearest picture and are made up for when it is stamped.
     const step = Math.round(Math.log(sx) * 12);
@@ -91,13 +96,13 @@ export class SoftStage {
   }
 
   // Passengers come in many poses, so each pose is worked out once and only painted over for the next color.
-  stampPerson({ heading, size: wanted, color, alpha, round, stride }) {
-    const pace = stride < 2.5 ? 0 : stride < 5 ? 4 : 7;
+  stampPerson({ name, heading, size: wanted, color, alpha, round, stride }) {
+    const pace = stride < -0.35 ? -1 : stride < 2.5 ? 0 : stride < 5 ? 4 : 7;
     const turns = pace ? WALK_TURNS : TURNS;
     const turn = ((Math.round((heading / (Math.PI * 2)) * turns) % turns) + turns) % turns;
     const pose = pace ? Math.floor(round * POSES) % POSES : 0;
     const step = Math.round(Math.log(wanted) * 12);
-    const shape = `person|${pace}|${turn}|${pose}|${step}`;
+    const shape = `${name}|${pace}|${turn}|${pose}|${step}`;
     const key = `${shape}|${color.map((c) => Math.round(c * 24)).join()}`;
     let made = this.stamps.get(key);
     if (!made) {
@@ -105,7 +110,7 @@ export class SoftStage {
       let plain = this.stamps.get(shape);
       if (!plain) {
         if (this.stamps.size > 3000) this.stamps.clear();
-        plain = this.work(this.shapes.person, (turn / turns) * Math.PI * 2, [size, size, size], [1, 1, 1], { step: (pose + 0.5) / POSES, stride: pace });
+        plain = this.work(this.shapes[name], (turn / turns) * Math.PI * 2, [size, size, size], [1, 1, 1], { step: (pose + 0.5) / POSES, stride: pace });
         this.stamps.set(shape, plain);
       }
       const canvas = document.createElement('canvas');
@@ -207,8 +212,13 @@ export class SoftStage {
     this.light = light;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    if (this.backdrop) ctx.drawImage(this.backdrop, 0, 0, this.canvas.width, this.canvas.height);
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    const { x: midX, y: midY, zoom } = this.camera ?? { x: this.width / 2, y: this.height / 2, zoom: 1 };
+    ctx.setTransform(ratio * zoom, 0, 0, ratio * zoom, (this.width / 2 - midX * zoom) * ratio, (this.height / 2 - midY * zoom) * ratio);
+    for (const { name, x, y, width, height } of this.scenery ?? [{ x: 0, y: 0, width: this.width, height: this.height }]) {
+      const ground = name ? this.others[name] : this.backdrop;
+      if (ground) ctx.drawImage(ground, x, y, width, height);
+    }
+    const seen = this.width / 2 / zoom + HALF * 4;
     for (const { key, x, y, width, height, alpha } of this.laid) {
       ctx.globalAlpha = alpha;
       if (this.sheets.has(key)) ctx.drawImage(this.sheets.get(key), x, y, width, height);
@@ -218,7 +228,7 @@ export class SoftStage {
     this.stampPictures(layers.ground);
     layers.solid.sort((a, b) => a.near - b.near);
     for (const shape of layers.solid) {
-      if (!(shape.sx > 0.02) || shape.x < -HALF * 4 || shape.x > this.width + HALF * 4) continue;
+      if (!(Math.abs(shape.sx) > 0.02) || Math.abs(shape.x - midX) > seen) continue;
       const { made, grow, alpha } = this.stamp(shape);
       ctx.globalAlpha = alpha;
       ctx.drawImage(made.canvas, shape.x + made.left * grow, shape.y - shape.z * RISE + made.top * grow, made.width * grow, made.height * grow);

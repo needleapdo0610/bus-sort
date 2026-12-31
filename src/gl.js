@@ -9,6 +9,7 @@ export const RISE = 0.626;
 export const HIP = 11;
 export const SHOULDER = 18.5;
 export const STAND = 0.36;
+// A negative `stride` is a cheer: -1 throws both arms up and out, and `step` waves them.
 // A vertex says which limb it belongs to in its paint: 2 and 3 are the legs, 4 and 5 the arms.
 export const LIMB = { LEG: 2, ARM: 4 };
 const PI = Math.PI.toFixed(6);
@@ -38,6 +39,17 @@ void main() {
     o.y += effort * 0.045 * o.z * cos((w.x - ${STAND / 2}) * 2.0 * ${PI});
     o.z -= effort * 0.7 * cos((w.x - ${STAND / 2}) * 4.0 * ${PI});
   }
+  if (w.y < 0.0 && c.a > 1.5) {
+    float limb = floor(c.a + 0.5);
+    float way = 1.0 - 2.0 * mod(limb, 2.0);
+    float arm = step(3.5, limb);
+    float turn = min(1.0, -w.y) * way * mix(0.3, 2.5 + 0.3 * sin((w.x + 0.12 * way) * 2.0 * ${PI}), arm);
+    vec2 joint = vec2(way * mix(3.4, 6.2, arm), mix(${HIP.toFixed(1)}, ${SHOULDER}, arm));
+    vec2 r = (o.yz - joint) * vec2(1.0, mix(1.0, 1.0 - 0.5 * w.y, arm));
+    float s = sin(turn), k = cos(turn);
+    o.yz = joint + vec2(r.x * k - r.y * s, r.x * s + r.y * k);
+    e.yz = vec2(e.y * k - e.z * s, e.y * s + e.z * k);
+  }
   vec3 q = o * b.xyz;
   q.x += b.w * q.z;
   float s = sin(a.w), k = cos(a.w);
@@ -46,7 +58,7 @@ void main() {
   float x = a.x + g.x;
   float y = a.y + g.y * ${GROUND} - up * ${RISE};
   float near = (a.y / ${GROUND} + g.y) * ${RISE} + up * ${GROUND};
-  gl_Position = vec4(x * screen.x - 1.0, 1.0 - y * screen.y, 1.0 - 2.0 * (near - span.x) / span.y, 1.0);
+  gl_Position = vec4(x * screen.x + screen.z, screen.w - y * screen.y, 1.0 - 2.0 * (near - span.x) / span.y, 1.0);
   vec3 m = e / b.xyz;
   vNormal = vec3(m.x * k - m.y * s, m.x * s + m.y * k, m.z);
   vColor = mix(c.rgb, c.rgb * d.rgb, min(1.0, c.a));
@@ -78,7 +90,7 @@ void main() {
   float s = sin(turn), k = cos(turn);
   vec2 g = vec2(q.x * k - q.y * s, q.x * s + q.y * k);
   g.y *= mix(1.0, ${GROUND}, flat_);
-  gl_Position = vec4((a.x + g.x) * screen.x - 1.0, 1.0 - (a.y + g.y) * screen.y, 0.0, 1.0);
+  gl_Position = vec4((a.x + g.x) * screen.x + screen.z, screen.w - (a.y + g.y) * screen.y, 0.0, 1.0);
   vUv = mix(b.xy, b.xy + vec2(b.z, d.w), p + 0.5);
   vTint = vec4(d.xyz, 1.0);
 }`;
@@ -92,6 +104,14 @@ void main() {
 
 // The same walk worked out in JavaScript, for one point (or, with `turnOnly`, one direction) of a limb.
 export function walkPoint([x, y, z], paint, step, stride, turnOnly = false) {
+  if (stride < 0 && paint > 1.5) {
+    const way = paint % 2 ? -1 : 1;
+    const arm = paint >= LIMB.ARM;
+    const turn = Math.min(1, -stride) * way * (arm ? 2.5 + 0.3 * Math.sin((step + 0.12 * way) * 2 * Math.PI) : 0.3);
+    const joint = turnOnly ? [0, 0] : [way * (arm ? 6.2 : 3.4), arm ? SHOULDER : HIP];
+    const [across, up] = [y - joint[0], (z - joint[1]) * (arm && !turnOnly ? 1 - 0.5 * stride : 1)];
+    return [x, joint[0] + across * Math.cos(turn) - up * Math.sin(turn), joint[1] + across * Math.sin(turn) + up * Math.cos(turn)];
+  }
   if (!(stride > 0)) return [x, y, z];
   const effort = Math.min(1, stride / 3);
   if (paint > 1.5) {
@@ -192,6 +212,10 @@ export class Stage {
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), gl.STATIC_DRAW);
     this.layers = { ground: { batch: new Batch(), buffer: gl.createBuffer() }, top: { batch: new Batch(), buffer: gl.createBuffer() }, back: { batch: new Batch(), buffer: gl.createBuffer() } };
     this.backdrop = this.newTexture();
+    this.others = {};
+    this.scenery = null;
+    this.offset = 0;
+    this.camera = null;
     this.atlas = this.newTexture();
     this.sheets = new Map();
     this.laid = [];
@@ -226,9 +250,18 @@ export class Stage {
     this.clearPictures();
   }
 
-  setBackdrop(canvas) {
+  // What the camera sees: where it looks and how close it is. Without one the stage is shown as it is.
+  view() {
+    const { x, y, zoom } = this.camera ?? { x: this.width / 2, y: this.height / 2, zoom: 1 };
+    const [across, down] = [(2 / this.width) * zoom, (2 / this.height) * zoom];
+    return [across, down, -x * across, y * down];
+  }
+
+  // A backdrop with a name lies beside the main one: `scenery` lists what is in view and where, the main one without a name.
+  setBackdrop(canvas, name) {
     const { gl } = this;
-    gl.bindTexture(gl.TEXTURE_2D, this.backdrop);
+    if (name) this.others[name] ??= this.newTexture();
+    gl.bindTexture(gl.TEXTURE_2D, name ? this.others[name] : this.backdrop);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
   }
@@ -250,7 +283,7 @@ export class Stage {
 
   // Lies on the backdrop, under everything else; x and y are its top left corner.
   drawSheet(key, x, y, width, height, alpha = 1) {
-    if (this.sheets.has(key)) this.laid.push({ key, x: x + width / 2, y: y + height / 2, width, height, alpha });
+    if (this.sheets.has(key)) this.laid.push({ key, x: x + this.offset + width / 2, y: y + height / 2, width, height, alpha });
   }
 
   // Throws the small pictures away before they fill their texture. Only between two frames, as they may be in use.
@@ -288,11 +321,11 @@ export class Stage {
 
   // `flat` lays the picture on the ground, seen at the camera's angle.
   drawPicture(layer, entry, x, y, { scaleX = 1, scaleY = scaleX, turn = 0, alpha = 1, light = 1, flat = false } = {}) {
-    this.layers[layer].batch.add(x, y, entry.width * scaleX, entry.height * scaleY, entry.u, entry.v, entry.du, turn + (flat ? 20 : 0), alpha, light, 0, entry.dv, 0, 0);
+    this.layers[layer].batch.add(x + this.offset, y, entry.width * scaleX, entry.height * scaleY, entry.u, entry.v, entry.du, turn + (flat ? 20 : 0), alpha, light, 0, entry.dv, 0, 0);
   }
 
   drawShape(name, x, y, z, heading, sx, sy, sz, color, { tilt = 0, alpha = 1, step = 0, stride = 0 } = {}) {
-    this.meshes[name].batch.add(x, y, z, heading, sx, sy, sz, tilt, color[0], color[1], color[2], alpha, step, stride);
+    this.meshes[name].batch.add(x + this.offset, y, z, heading, sx, sy, sz, tilt, color[0], color[1], color[2], alpha, step, stride);
   }
 
   instanceAttributes(buffer, batch) {
@@ -311,7 +344,7 @@ export class Stage {
     const { batch, buffer } = this.layers[layer];
     if (!batch.count) return;
     gl.useProgram(this.pictureProgram);
-    gl.uniform4f(this.where.pictureScreen, 2 / this.width, 2 / this.height, 0, 0);
+    gl.uniform4f(this.where.pictureScreen, ...this.view());
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.uniform1i(this.where.image, 0);
@@ -352,8 +385,11 @@ export class Stage {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     if (!this.clear) {
-      this.layers.back.batch.add(this.width / 2, this.height / 2, this.width, this.height, 0, 0, 1, 0, 1, 1, 0, 1);
-      this.drawLayer('back', this.backdrop);
+      for (const { name, x, y, width, height } of this.scenery ?? [{ x: 0, y: 0, width: this.width, height: this.height }]) {
+        if (name && !this.others[name]) continue;
+        this.layers.back.batch.add(x + width / 2, y + height / 2, width, height, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0);
+        this.drawLayer('back', name ? this.others[name] : this.backdrop);
+      }
     }
     for (const { key, x, y, width, height, alpha } of this.laid) {
       if (!this.sheets.has(key)) continue;
@@ -364,7 +400,7 @@ export class Stage {
     this.drawLayer('ground', this.atlas);
 
     gl.useProgram(this.shapeProgram);
-    gl.uniform4f(this.where.shapeScreen, 2 / this.width, 2 / this.height, 0, 0);
+    gl.uniform4f(this.where.shapeScreen, ...this.view());
     gl.uniform2f(this.where.span, (-300 / GROUND) * RISE, ((this.height + 700) / GROUND) * RISE);
     gl.uniform3f(this.where.sky, ...sky);
     gl.uniform3f(this.where.shade, ...shade);
