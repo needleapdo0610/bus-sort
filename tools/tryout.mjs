@@ -14,7 +14,7 @@ function swap(text, from, to) {
 
 const changes = {
   main(source) {
-    let text = swap(source, "'bus-sort-save-v1'", "'bus-sort-tryout-comfort'");
+    let text = swap(source, "'bus-sort-save-v1'", "'bus-sort-tryout-lots'");
     text = swap(text, 'const fresh = { number: 1,', `const fresh = { number: ${Number(first)},`);
     text = swap(text, "new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })", 'new Worker(URL.createObjectURL(new Blob([WORKER], { type: "text/javascript" })))');
     text = swap(text, "navigator.serviceWorker?.getRegistration().then((registration) => registration?.update()).catch(() => {})", 'void 0');
