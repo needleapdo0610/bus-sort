@@ -2,7 +2,7 @@
 // the vehicle or passenger covers it (1 = painted, 0 = keeps its own color). Forward is +x, up is +z.
 import { CAR_TYPES } from './geometry.js';
 
-const GLASS = [0.11, 0.1, 0.2];
+const GLASS = [0.17, 0.13, 0.29];
 const TIRE = [0.1, 0.1, 0.13];
 const WHITE = [1, 1, 1];
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -117,12 +117,12 @@ class Mesh {
 
   arrow(x, z, reach, half) {
     const draw = (grow, color, lift) => {
-      const neck = x + reach - half * 1.3;
-      const shaft = half * 0.36 + grow;
+      const neck = x + reach - half * 1.45;
+      const shaft = half * 0.34 + grow;
       this.plate([[x - reach - grow, -shaft], [neck, -shaft], [neck, shaft], [x - reach - grow, shaft]], z + lift, color);
       this.plate([[neck - grow, -half - grow * 1.6], [x + reach + grow * 1.7, 0], [neck - grow, half + grow * 1.6]], z + lift, color);
     };
-    draw(0.24, [0.16, 0.14, 0.2], 0);
+    draw(0.19, [0.2, 0.17, 0.24], 0);
     draw(0, [1.12, 1.12, 1.12], 0.05);
     return this;
   }
@@ -134,64 +134,121 @@ class Mesh {
 
 const darker = (low) => (h) => low + (1 - low) * Math.min(1, h * 1.5);
 
-// Minibus and coach: a rounded body with a shallow waist, a glazed band, bumpers and round lamps.
-function bus(type, arrow) {
-  const mesh = new Mesh();
-  const { length, width } = CAR_TYPES[type];
-  const L = length - 0.35;
-  const W = width - 0.3;
-  const windows = type === 'l' ? 5 : 3;
-  mesh.roundedBox([0, 0, 1.75], [L, W, 2.3], 0.8, { tone: darker(0.62), steps: 2 });
-  mesh.roundedBox([-0.05, 0, 3.6], [L * 0.975, W * 0.93, 2.9], 1.05, {
-    steps: 3, shape: ([x, y, z]) => [x * (1 - 0.02 * Math.max(0, z)), y * (1 - 0.045 * Math.max(0, z + 0.4)), z],
-  });
-  const wall = (z) => (W * 0.93 * (1 - 0.045 * Math.max(0, z - 3.2))) / 2 + 0.03;
-  const from = -L * 0.44;
-  const pitch = (L * 0.86) / windows;
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < windows; i++) {
-      mesh.pane((a, b) => { const z = 2.85 + b * 1.2; return [from + pitch * (i + 0.09 + a * 0.82), side * wall(z), z]; }, [0, side, 0.12], GLASS);
-    }
-    mesh.pane((a, b) => [L * (a - 0.5) * 0.9, side * (W / 2 + 0.02), 2.36 + b * 0.26], [0, side * 0.6, 0.8], [1.3, 1.3, 1.3], 1, 0.01);
-    for (const x of [-L * 0.3, L * 0.3]) mesh.wheel([x, side * (W / 2 - 0.42), 0.95], 0.98, 0.9);
-    mesh.ball([L * 0.49, side * W * 0.33, 1.95], [0.3, 0.52, 0.52], { color: [1.1, 1.05, 0.85], paint: 0, rows: 4, columns: 7 });
-    mesh.ball([-L * 0.493, side * W * 0.37, 2.0], [0.24, 0.46, 0.34], { color: [0.95, 0.16, 0.14], paint: 0, rows: 4, columns: 7 });
+// The cab above the waist: walls that lean in a little towards the roof, with raked ends. Everything on it (glass, roof) is
+// placed through `wall`, so it follows the lean.
+class Cab {
+  constructor(mesh, { back, front, low, top, wide, lean, rakeFront, rakeBack, radius }) {
+    Object.assign(this, { back, front, low, top, wide, lean, rakeFront, rakeBack });
+    const [length, height] = [front - back, top - low];
+    this.up = (z) => Math.max(0, Math.min(1, (z - low) / height));
+    const middle = (back + front) / 2;
+    mesh.roundedBox([middle, 0, (low + top) / 2 - 0.3], [length, wide, height + 0.6], radius, {
+      steps: 2,
+      shape: ([x, y, z]) => {
+        const up = this.up(z + (low + top) / 2 - 0.3);
+        return [x - Math.max(0, x / (length / 2)) * up * rakeFront + Math.max(0, -x / (length / 2)) * up * rakeBack, y * (1 - lean * up), z];
+      },
+    });
   }
-  const end = (z) => (L * 0.975 * (1 - 0.02 * Math.max(0, z - 3.6))) / 2 + 0.02;
-  mesh.pane((a, b) => { const z = 2.75 + b * 1.4; return [end(z) - 0.05, W * 0.74 * (a - 0.5), z]; }, [1, 0, 0.12], GLASS);
-  mesh.pane((a, b) => { const z = 2.85 + b * 1.15; return [-end(z) - 0.05, W * 0.68 * (a - 0.5), z]; }, [-1, 0, 0.12], GLASS);
-  for (const side of [-1, 1]) mesh.roundedBox([side * L * 0.485, 0, 1.05], [0.75, W * 0.94, 0.62], 0.28, { color: [0.93, 0.94, 0.98], paint: 0, steps: 1 });
-  const roof = 5.02;
-  if (type === 'l') mesh.roundedBox([-L * 0.06, 0, roof], [L * 0.62, W * 0.52, 0.34], 0.16, { color: [1.1, 1.1, 1.1], steps: 1 });
-  if (arrow) mesh.arrow(type === 'l' ? L * 0.04 : 0, roof + (type === 'l' ? 0.24 : 0.12), 2.75, 1.32);
+
+  side(z) {
+    return (this.wide / 2) * (1 - this.lean * this.up(z)) + 0.03;
+  }
+
+  ahead(z) {
+    return this.front - this.rakeFront * this.up(z) + 0.03;
+  }
+
+  behind(z) {
+    return this.back + this.rakeBack * this.up(z) - 0.03;
+  }
+
+  windows(mesh, from, to, count, low, high, post) {
+    const pitch = (to - from) / count;
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < count; i++) {
+        const at = (a, b) => { const z = low + b * (high - low); return [from + pitch * (i + post / 2 + a * (1 - post)), side * this.side(z), z]; };
+        mesh.pane(at, [0, side * 0.96, 0.28], GLASS, 0, 0.09);
+        // A thin sheen along the top of the glass.
+        mesh.pane((a, b) => { const [x, y, z] = at(0.06 + a * 0.88, 0.74 + b * 0.18); return [x, y + side * 0.02, z]; }, [0, side * 0.96, 0.28], [0.33, 0.29, 0.5], 0, 0.02);
+      }
+    }
+  }
+
+  screen(mesh, end, low, high, share) {
+    mesh.pane((a, b) => {
+      const z = low + b * (high - low);
+      return [end > 0 ? this.ahead(z) : this.behind(z), this.side(z) * 2 * share * (a - 0.5), z];
+    }, [end * 0.93, 0, 0.36], GLASS, 0, 0.09);
+  }
+}
+
+function lamps(mesh, L, W, z) {
+  for (const side of [-1, 1]) {
+    mesh.ball([L * 0.492, side * W * 0.35, z], [0.26, 0.52, 0.46], { color: [1.1, 1.05, 0.88], paint: 0, rows: 4, columns: 7 });
+    mesh.ball([-L * 0.494, side * W * 0.39, z], [0.2, 0.36, 0.42], { color: [0.95, 0.16, 0.14], paint: 0, rows: 4, columns: 7 });
+  }
+}
+
+function bumpers(mesh, L, W) {
+  for (const side of [-1, 1]) mesh.roundedBox([side * L * 0.487, 0, 0.95], [0.6, W * 0.94, 0.5], 0.22, { color: [0.8, 0.81, 0.86], paint: 0, steps: 1 });
+}
+
+function wheels(mesh, W, spots) {
+  for (const side of [-1, 1]) for (const x of spots) mesh.wheel([x, side * (W / 2 - 0.4), 0.95], 1.02, 0.86);
+}
+
+const waist = (mesh, L, W, top, radius) => mesh.roundedBox([0, 0, (top + 0.55) / 2], [L, W, top - 0.55], radius, { tone: darker(0.6), steps: 2 });
+
+// The middle one is a square little van: flat ends, three wide windows, a plain roof.
+function van(arrow) {
+  const mesh = new Mesh();
+  const L = CAR_TYPES.m.length - 0.3;
+  const W = CAR_TYPES.m.width - 0.25;
+  waist(mesh, L, W, 3.3, 0.55);
+  const cab = new Cab(mesh, { back: -L * 0.492, front: L * 0.485, low: 3.2, top: 6.1, wide: W * 0.985, lean: 0.13, rakeFront: 0.75, rakeBack: 0.25, radius: 0.5 });
+  cab.windows(mesh, -L * 0.45, L * 0.43, 3, 3.35, 5.15, 0.2);
+  cab.screen(mesh, 1, 3.35, 5.35, 0.86);
+  cab.screen(mesh, -1, 3.45, 5.2, 0.78);
+  wheels(mesh, W, [-L * 0.3, L * 0.3]);
+  lamps(mesh, L, W, 2.1);
+  bumpers(mesh, L, W);
+  if (arrow) mesh.arrow(0, 6.16, 3.25, 1.4);
   return mesh.done();
 }
 
-// The small one is a round little hatchback.
-function hatchback(arrow) {
+// The long one is a coach: a rounded nose with a raked windscreen, a row of five windows and a raised panel along the roof.
+function coach(arrow) {
   const mesh = new Mesh();
-  const { length, width } = CAR_TYPES.s;
-  const L = length - 0.35;
-  const W = width - 0.4;
-  mesh.roundedBox([0, 0, 1.75], [L, W, 2.1], 0.95, { tone: darker(0.62), steps: 3 });
-  mesh.roundedBox([-L * 0.07, 0, 3.15], [L * 0.66, W * 0.86, 2.3], 0.95, {
-    steps: 3, shape: ([x, y, z]) => [x * (1 - 0.09 * Math.max(0, z + 0.5)), y * (1 - 0.07 * Math.max(0, z + 0.5)), z],
-  });
-  const cabin = { x: -L * 0.07, long: L * 0.33, wide: W * 0.43 };
-  const lean = (z, by) => 1 - by * Math.max(0, z - 2.65);
-  for (const side of [-1, 1]) {
-    for (const x of [-0.78, 0.06]) {
-      mesh.pane((a, b) => { const z = 2.65 + b * 0.98; return [cabin.x + cabin.long * lean(z, 0.09) * (x + a * 0.72), side * (cabin.wide * lean(z, 0.07) + 0.03), z]; }, [0, side, 0.2], GLASS);
-    }
-    for (const x of [-L * 0.31, L * 0.31]) mesh.wheel([x, side * (W / 2 - 0.4), 0.95], 1.05, 0.9);
-    mesh.ball([L * 0.47, side * W * 0.31, 1.95], [0.35, 0.58, 0.55], { color: [1.1, 1.05, 0.85], paint: 0, rows: 4, columns: 7 });
-    mesh.ball([-L * 0.485, side * W * 0.34, 1.95], [0.26, 0.5, 0.34], { color: [0.95, 0.16, 0.14], paint: 0, rows: 4, columns: 7 });
-  }
-  for (const side of [-1, 1]) {
-    mesh.pane((a, b) => { const z = 2.6 + b * 1.05; return [cabin.x + side * (cabin.long * lean(z, 0.09) + 0.02), W * 0.66 * (a - 0.5), z]; }, [side, 0, 0.3], GLASS);
-    mesh.roundedBox([side * L * 0.48, 0, 1.1], [0.7, W * 0.84, 0.55], 0.26, { color: [0.93, 0.94, 0.98], paint: 0, steps: 1 });
-  }
-  if (arrow) mesh.arrow(-L * 0.06, 4.34, 2.6, 1.28);
+  const L = CAR_TYPES.l.length - 0.3;
+  const W = CAR_TYPES.l.width - 0.25;
+  waist(mesh, L, W, 3.3, 1.05);
+  const cab = new Cab(mesh, { back: -L * 0.49, front: L * 0.475, low: 3.2, top: 6.15, wide: W * 0.97, lean: 0.15, rakeFront: 1.35, rakeBack: 0.45, radius: 0.85 });
+  cab.windows(mesh, -L * 0.45, L * 0.41, 5, 3.4, 5.05, 0.24);
+  cab.screen(mesh, 1, 3.4, 5.3, 0.84);
+  cab.screen(mesh, -1, 3.6, 5.05, 0.72);
+  mesh.roundedBox([-L * 0.09, 0, 6.12], [L * 0.62, W * 0.62, 0.42], 0.2, { color: [1.07, 1.07, 1.07], steps: 1 });
+  wheels(mesh, W, [-L * 0.32, L * 0.31]);
+  lamps(mesh, L, W, 2.1);
+  bumpers(mesh, L, W);
+  if (arrow) mesh.arrow(0, 6.42, 3.25, 1.4);
+  return mesh.done();
+}
+
+// The small one is a family car: a bonnet, a glazed cabin set back, and a short boot.
+function saloon(arrow) {
+  const mesh = new Mesh();
+  const L = CAR_TYPES.s.length - 0.3;
+  const W = CAR_TYPES.s.width - 0.25;
+  waist(mesh, L, W, 3.55, 0.7);
+  const cab = new Cab(mesh, { back: -L * 0.43, front: L * 0.27, low: 3.4, top: 5.75, wide: W * 0.92, lean: 0.17, rakeFront: 1.35, rakeBack: 0.7, radius: 0.6 });
+  cab.windows(mesh, -L * 0.35, L * 0.16, 2, 3.6, 4.95, 0.16);
+  cab.screen(mesh, 1, 3.6, 5.15, 0.86);
+  cab.screen(mesh, -1, 3.65, 5.1, 0.84);
+  wheels(mesh, W, [-L * 0.31, L * 0.32]);
+  lamps(mesh, L, W, 2.25);
+  bumpers(mesh, L, W);
+  if (arrow) mesh.arrow(-L * 0.03, 5.8, 3.05, 1.4);
   return mesh.done();
 }
 
@@ -218,43 +275,62 @@ function link() {
   return mesh.done();
 }
 
-// The mouth of a tunnel that swallows the conveyor belt: an arched collar in front of a hood that rounds off to the ground
-// at the back. It opens towards +x; one unit is one unit of the car park.
+// The tunnel that swallows the conveyor belt: a boxy hood with a broad band around its mouth. The mouth leans back, so that
+// one can look a little way in from above. It opens towards +x; one unit is one unit of the car park.
 function tunnel() {
   const mesh = new Mesh();
-  const [shell, collar, dark] = [rgb('#9fc4e6'), rgb('#4b52a8'), rgb('#1c1d44')];
-  const arch = (t, half, tall) => {
-    // A squarish arch, from one foot over the top to the other.
+  const [shell, collar, dark] = [rgb('#8db0d3'), rgb('#4a4c9e'), rgb('#2a2b55')];
+  const TALL = 16;
+  const HALF = 14.2;
+  const power = (v, k) => Math.sign(v) * Math.abs(v) ** k;
+  // A squarish arch, from one foot over the top to the other, `out` further out.
+  const arch = (t, out = 0) => {
     const f = t * Math.PI;
-    const power = (v) => Math.sign(v) * Math.abs(v) ** 0.62;
-    return [-power(Math.cos(f)) * half, power(Math.sin(f)) * tall];
+    return [-power(Math.cos(f), 0.5) * (HALF + out), power(Math.sin(f), 0.55) * (TALL + out)];
   };
-  const facing = (t, half, tall) => {
-    const [a, b] = [arch(Math.max(0, t - 0.01), half, tall), arch(Math.min(1, t + 0.01), half, tall)];
-    const size = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    return [-(b[1] - a[1]) / size, (b[0] - a[0]) / size];
-  };
-  mesh.grid(9, 22, (a, t) => {
-    const f = a * (Math.PI / 2) * 0.98;
-    const shrink = Math.cos(f) ** 0.42;
-    const [y, z] = arch(t, 13.2 * (0.35 + 0.65 * shrink), 12.4 * shrink);
-    const [ny, nz] = facing(t, 13.2, 12.4);
-    const back = Math.sin(f) ** 4;
-    return [[-0.5 - 17.8 * Math.sin(f), y, z], [-back * 1.2, ny * (1 - back * 0.5), nz * (1 - back * 0.3) + 0.1], shell, 0];
+  const mouth = (z) => 2.2 - 8.6 * (Math.max(0, z) / TALL) ** 1.25;
+  // A patch whose normals are worked out from the points themselves.
+  const patch = (rows, columns, at, color, outward) => mesh.grid(rows, columns, (a, b) => {
+    const p = at(a, b);
+    const [a1, a2, b1, b2] = [at(Math.max(0, a - 0.01), b), at(Math.min(1, a + 0.01), b), at(a, Math.max(0, b - 0.01)), at(a, Math.min(1, b + 0.01))];
+    const [d, e] = [a2.map((v, i) => v - a1[i]), b2.map((v, i) => v - b1[i])];
+    let n = [d[1] * e[2] - d[2] * e[1], d[2] * e[0] - d[0] * e[2], d[0] * e[1] - d[1] * e[0]];
+    const size = Math.hypot(...n) || 1;
+    const way = outward(p);
+    const sign = n[0] * way[0] + n[1] * way[1] + n[2] * way[2] < 0 ? -1 : 1;
+    n = n.map((v) => (v / size) * sign);
+    return [p, n, color, 0];
   });
-  mesh.grid(22, 8, (t, b) => {
+  patch(16, 26, (a, t) => {
+    const close = (1 - a ** 7) ** (1 / 3.2);
+    const [y, z] = arch(t);
+    const low = 1 - 0.1 * a;
+    const start = mouth(z) - 1;
+    return [start + (-26 - start) * a, y * (0.5 + 0.5 * close) * (1 - 0.05 * a), z * low * close];
+  }, shell, ([x, y, z]) => [x < -22 ? -1 : 0, y / HALF, z / TALL]);
+  // The band: a rounded strap that follows the arch.
+  patch(26, 14, (t, b) => {
     const f = b * Math.PI * 2;
-    const [y, z] = arch(t, 12.7, 12.2);
-    const [ny, nz] = facing(t, 12.7, 12.2);
-    const [x, out] = [Math.cos(f), Math.sin(f)];
-    return [[x * 2.5, y + ny * out * 2.3, z + nz * out * 2.1], [x, ny * out, nz * out], collar, 0];
-  });
-  const first = mesh.size;
-  for (let i = 0; i <= 16; i++) {
-    const [y, z] = arch(i / 16, 12, 11.5);
-    mesh.vertex([-2.2, y, z], [0, 0, 1], dark, 0);
+    const along = -3.9 + 4.8 * power(Math.cos(f), 0.6);
+    const [y, z] = arch(t, 0.35 + 1.25 * power(Math.sin(f), 0.7));
+    return [mouth(z) + along, y, z];
+  }, collar, () => [0, 0, 0]);
+  const strap = mesh.vertices.length / 10 - 27 * 15;
+  for (let i = 0; i <= 26; i++) for (let k = 0; k <= 14; k++) {
+    // Turn the strap's normals away from the middle of its own cross-section.
+    const at = (strap + i * 15 + k) * 10;
+    const [my, mz] = arch(i / 26, 0.35);
+    const m = [mouth(mz) - 3.9, my, mz];
+    const v = mesh.vertices;
+    const way = (v[at] - m[0]) * v[at + 3] + (v[at + 1] - m[1]) * v[at + 4] + (v[at + 2] - m[2]) * v[at + 5];
+    if (way < 0) for (const c of [3, 4, 5]) v[at + c] *= -1;
   }
-  for (let i = 1; i < 16; i++) mesh.indices.push(first, first + i, first + i + 1);
+  const first = mesh.size;
+  for (let i = 0; i <= 20; i++) {
+    const [y, z] = arch(i / 20, -3);
+    mesh.vertex([mouth(z) - 13, y, z], [0, 0, 1], dark, 0);
+  }
+  for (let i = 1; i < 20; i++) mesh.indices.push(first, first + i, first + i + 1);
   return mesh.done();
 }
 
@@ -280,7 +356,7 @@ function ice() {
 
 let shapes = null;
 export const createShapes = () => (shapes ??= {
-  s: hatchback(false), m: bus('m', false), l: bus('l', false),
-  sArrow: hatchback(true), mArrow: bus('m', true), lArrow: bus('l', true),
+  s: saloon(false), m: van(false), l: coach(false),
+  sArrow: saloon(true), mArrow: van(true), lArrow: coach(true),
   person: person(), link: link(), tunnel: tunnel(), garage: garage(), cloud: cloud(), ice: ice(),
 });

@@ -3,12 +3,12 @@ import { GROUND } from './gl.js';
 
 const LOOKS = {
   light: {
-    tile: ['#c9d3dd', '#bccad5'], joint: '#a4b5c3', jointLight: 'rgba(255,255,255,.45)', road: ['#65657f', '#5a5a76'], yard: ['#6d6d8a', '#8685a4'], yardLine: '#6a6a86',
+    tile: ['#c3cfd8', '#bac6cf'], joint: 'rgba(118,134,150,.62)', jointLight: 'rgba(255,255,255,.22)', road: ['#65657f', '#5a5a76'], yard: ['#6d6d8a', '#8685a4'], yardLine: '#6a6a86',
     kerb: '#f3f3f1', kerbSide: '#b3b8c4', shadow: 'rgba(40,42,78,.34)', lot: ['#b4bfd3', '#c7d0e0', '#c3ccdd'], pole: ['#7d93a3', '#566b7c'], lamp: '#f2e58a',
     leaf: ['#c2ee3e', '#7db81a', '#4e8a12'], pot: ['#b6bfcb', '#7f8a9c'],
   },
   dark: {
-    tile: ['#46506a', '#3b455f'], joint: '#2f384f', jointLight: 'rgba(255,255,255,.05)', road: ['#2b2c42', '#25263a'], yard: ['#2f3049', '#3a3b57'], yardLine: '#26273c',
+    tile: ['#46506a', '#3b455f'], joint: 'rgba(20,26,42,.6)', jointLight: 'rgba(255,255,255,.05)', road: ['#2b2c42', '#25263a'], yard: ['#2f3049', '#3a3b57'], yardLine: '#26273c',
     kerb: '#a9b1cd', kerbSide: '#666f92', shadow: 'rgba(0,0,12,.45)', lot: ['#2a3150', '#333b5c', '#2f3757'], pole: ['#5f7085', '#3c4a5e'], lamp: '#ffe98a',
     leaf: ['#7fb23a', '#4f8420', '#325c12'], pot: ['#6a7388', '#454e63'],
   },
@@ -53,24 +53,21 @@ function kerb(ctx, points, look, u, width = 6.5) {
 function paintTiles(ctx, left, width, height, u, look) {
   ctx.fillStyle = shaded(ctx, 0, 0, 0, height, look.tile);
   ctx.fillRect(left, 0, width, height);
-  const wide = 30 * u;
-  const tall = wide * GROUND;
   const middle = left + width / 2;
-  for (const [color, shift, line] of [[look.jointLight, 1, 1.4], [look.joint, 0, 0.9]]) {
+  // Square slabs seen at an angle: rows grow taller and columns spread out towards the viewer.
+  const spread = (y) => 25.4 * u + y * 0.012;
+  const columns = Math.ceil(width / 2 / (25 * u)) + 1;
+  for (const [color, shift, line] of [[look.jointLight, 1, 1.1], [look.joint, 0, 0.95]]) {
     ctx.strokeStyle = color;
     ctx.lineWidth = line * Math.max(0.7, u);
     ctx.beginPath();
-    // Slabs are laid in pairs, every other row shifted by half a slab.
-    let row = 0;
-    for (let y = -tall * 0.4; y < height; y += tall, row++) {
+    for (let y = 5 * u; y < height; y += 14.6 * u + y * 0.027) {
       ctx.moveTo(left, y + shift);
       ctx.lineTo(left + width, y + shift);
-      const from = middle - Math.ceil(width / wide) * wide + (Math.floor(row / 2) % 2) * wide * 0.5;
-      for (let x = from; x < left + width; x += wide) {
-        if (x < left) continue;
-        ctx.moveTo(x + shift, y);
-        ctx.lineTo(x + shift, y + tall);
-      }
+    }
+    for (let i = -columns; i <= columns; i++) {
+      ctx.moveTo(middle + i * spread(0) + shift, 0);
+      ctx.lineTo(middle + i * spread(height) + shift, height);
     }
     ctx.stroke();
   }
@@ -126,27 +123,26 @@ function paintPlant(ctx, x, y, u, look) {
   ctx.lineTo(x + 17 * u, y - 1 * u);
   ctx.fill();
   oval(0, -1, 17, 8, look.pot[0]);
-  oval(0, -2, 13.5, 6, look.leaf[2]);
-  for (const [dx, dy, r] of [[-6, -6, 8], [6, -5, 8], [0, -9, 10], [-3, -16, 8.5], [4, -15, 8]]) {
-    const fill = ctx.createRadialGradient(x + (dx - r * 0.3) * u, y + (dy - r * 0.45) * u, r * 0.1 * u, x + dx * u, y + dy * u, r * u);
-    look.leaf.forEach((color, i) => fill.addColorStop(i * 0.5, color));
-    oval(dx, dy, r, r, fill);
-  }
+  oval(0, -1.5, 13.5, 6, look.leaf[2]);
+  // One clipped, egg-shaped bush.
+  const fill = ctx.createRadialGradient(x - 4 * u, y - 20 * u, 1 * u, x, y - 10 * u, 21 * u);
+  look.leaf.forEach((color, i) => fill.addColorStop(i * 0.5, color));
+  oval(0, -11, 12.2, 15.5, fill);
 }
 
 // Where the top edge of the yard runs: level under the ring, falling away to both sides of the screen.
 function yardEdge({ left, right, cx, u, yardTop }) {
   const at = (dx, dy) => ({ x: cx + dx * u, y: yardTop + dy * u });
-  const points = [{ x: Math.min(left, cx - 294 * u) - 20, y: yardTop + 98 * u }, at(-294, 82), at(-240, 26)];
+  const points = [{ x: Math.min(left, cx - 294 * u) - 20, y: yardTop + 144 * u }, at(-294, 110), at(-245, 28)];
   const curve = (a, b, c) => {
     for (let i = 0; i <= 8; i++) {
       const t = i / 8;
       points.push({ x: (1 - t) ** 2 * a.x + 2 * t * (1 - t) * b.x + t * t * c.x, y: (1 - t) ** 2 * a.y + 2 * t * (1 - t) * b.y + t * t * c.y });
     }
   };
-  curve(at(-240, 26), at(-219, 0), at(-184, 0));
-  curve(at(184, 0), at(219, 0), at(240, 26));
-  points.push(at(294, 82), { x: Math.max(right, cx + 294 * u) + 20, y: yardTop + 98 * u });
+  curve(at(-245, 28), at(-226, 0), at(-186, 0));
+  curve(at(186, 0), at(226, 0), at(245, 28));
+  points.push(at(294, 110), { x: Math.max(right, cx + 294 * u) + 20, y: yardTop + 144 * u });
   return points;
 }
 

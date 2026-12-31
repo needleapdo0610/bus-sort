@@ -15,15 +15,15 @@ const MAX_PIXELS = 7e6;
 const WIDE_LOT_MARGIN = 34;
 const SLOT_COLUMNS = 7;
 const SLOT_TILT = (15 * Math.PI) / 180;
-const BAY_SCALE = 4.7;
-const ROOF = 5.1;
+const BAY_SCALE = 4.75;
+const ROOF = 6.1;
 // Design units per second, measured on screen so that every level's belt looks equally unhurried.
 const BELT_SPEED = 28.5;
 const HIDDEN_COLOR = -1;
-const TUNNEL_TURN = 0.2;
+const TUNNEL_TURN = 0;
 const ROW_GAP = 20.5;
 const LANE_GAP = 18;
-const PERSON = 1.15;
+const PERSON = 1.32;
 
 const mix = (a, b, t) => a + (b - a) * t;
 
@@ -101,7 +101,7 @@ export class Renderer {
     this.ring = { cx, cy: 253 * u, outer: 141 * u, hole: 61 * u, gate: 74 * u, gateAngle: 0.575 };
     this.yardTop = 355 * u;
     this.yardBottom = 549 * u;
-    this.slotLine = { y: 438 * u, first: cx - 204 * u, pitch: 61 * u, w: 45 * u, h: 66 * u };
+    this.slotLine = { y: 438 * u, first: cx - 204 * u, pitch: 61 * u, w: 48.5 * u, h: 71 * u };
     this.outLane = 487 * u;
     this.lane = split ? this.outLane : 567 * u;
     this.roads = { left: this.buildRoad(-1), right: this.buildRoad(1) };
@@ -136,7 +136,7 @@ export class Renderer {
     const { u } = this;
     const { cx, cy } = this.ring;
     // The points are given from the ring's middle, in design units on the ground, and run from the ring outwards.
-    const anchors = [[112, 14], [150, -8], [182, -48], [205, -98], [219, -152], [227, -210], [229, -270], [229, -340], [229, -440]];
+    const anchors = [[112, 5], [150, -15], [183, -52], [206, -100], [219, -152], [227, -210], [229, -270], [229, -340], [229, -440]];
     const points = [];
     const at = (i) => anchors[Math.max(0, Math.min(anchors.length - 1, i))];
     for (let i = 0; i < anchors.length - 1; i++) {
@@ -161,8 +161,8 @@ export class Renderer {
     // Positive shifts lie on the outer side of the bend for the right road and on the inner side for the left one.
     const out = side;
     return {
-      side, points: points.map((p) => place(p)), track: points, length, place, width: 84 * u,
-      outside: rails(43 * out), inside: rails(-43 * out),
+      side, points: points.map((p) => place(p)), track: points, length, place, width: 81 * u,
+      outside: rails(41 * out), inside: rails(-41.5 * out),
     };
   }
 
@@ -386,7 +386,7 @@ export class Renderer {
 
   drawChain(a, b) {
     const { scale, stage } = this;
-    const z = 5.9 * scale;
+    const z = 6.6 * scale;
     const heading = groundHeading(b.x - a.x, b.y - a.y);
     const length = Math.hypot(b.x - a.x, (b.y - a.y) / GROUND);
     const links = Math.max(3, Math.round(length / (scale * 2.9)));
@@ -405,25 +405,25 @@ export class Renderer {
     const strip = stage.picture('belt', long * scale, BELT.height * scale * GROUND, (ctx) => {
       const [w, h] = [long * scale, BELT.height * scale * GROUND];
       const fill = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
-      [['#6c6f78', 0], ['#8e9199', 0.09], ['#9a9da5', 0.5], ['#8b8e96', 0.93], ['#63656e', 1]].forEach(([color, at]) => fill.addColorStop(at, color));
+      [['#a2a5a9', 0], ['#a2a5a9', 0.05], ['#7f8286', 0.06], ['#898c90', 0.5], ['#85888c', 0.93], ['#a6a9ad', 0.94], ['#94979c', 1]].forEach(([color, at]) => fill.addColorStop(at, color));
       ctx.fillStyle = fill;
       ctx.fillRect(-w / 2, -h / 2, w, h);
     });
     stage.drawPicture('ground', strip, x, y);
     const rib = stage.picture('rib', 3, BELT.height * scale * GROUND * 0.86, (ctx) => {
-      ctx.fillStyle = 'rgba(66,68,82,.3)';
+      ctx.fillStyle = 'rgba(66,68,82,.13)';
       ctx.fillRect(-1.5, -500, 1.4, 1000);
-      ctx.fillStyle = 'rgba(255,255,255,.2)';
+      ctx.fillStyle = 'rgba(255,255,255,.1)';
       ctx.fillRect(-0.1, -500, 1.4, 1000);
     });
     const step = BELT.pitch / 2;
     const shift = this.beltShift(beltTime) % step;
     for (let at = -belt.reach - 2 + shift; at < belt.reach + 2; at += step) stage.drawPicture('ground', rib, x + at * scale, y);
-    const stretch = (belt.outer - belt.reach) / 19;
+    const stretch = (belt.outer - belt.reach) / BELT.tunnel;
     for (const side of [-1, 1]) {
       const mouth = x + side * belt.reach * scale;
-      this.shadow(mouth + side * 9 * scale, y + 2.5 * scale, 38 * scale, 30 * scale, 0, 0.5);
-      stage.drawShape('tunnel', mouth, y, 0, side < 0 ? TUNNEL_TURN : Math.PI - TUNNEL_TURN, scale * stretch, scale, scale * 0.92, [1, 1, 1]);
+      this.shadow(mouth + side * 13 * scale, y + 2 * scale, 38 * scale, 33 * scale, 0, 0.5);
+      stage.drawShape('tunnel', mouth, y, 0, side < 0 ? TUNNEL_TURN : Math.PI - TUNNEL_TURN, scale * stretch, scale, scale, [1, 1, 1]);
     }
   }
 
