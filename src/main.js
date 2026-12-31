@@ -222,6 +222,8 @@ function enter(number) {
 function playLast() {
   const number = game.level.number - 1;
   const go = () => {
+    // Already on the way there, or waiting for it: asking again changes nothing.
+    if (awaited?.number === number && world.passing && world.at === 'field') return;
     world.go('field', { passing: true });
     // Only seen if the level takes longer than the way down.
     world.notice = { number, t: -250 };
@@ -1044,7 +1046,7 @@ function update(dt) {
   // The first time that happens somebody may not know what the button does.
   if (needed && !store.seen.stuck) {
     store.seen.stuck = true;
-    showTip('卡住了？按下面發亮的「乘客排序」，讓停好的車先載人');
+    showTip('卡住了？按下面發亮的按鈕，讓停好的車先載人');
   }
   // The way to the next level begins the moment the last bus stands on the road.
   if (game.isWon() && !scene.movers.length && !scene.walkers.length && scene.leaving.every(({ t }) => t >= LEAVE_TIME)) setOff();

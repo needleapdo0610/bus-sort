@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STATUS } from '../src/engine.js';
@@ -125,6 +126,18 @@ test('a level that is not laid out yet says so, and can be called off', async ()
   assert.equal(game().level.number, 8);
   assert.ok(world.open && !world.notice);
 
+  // Asking for the same level again in front of the sign does not hold it up.
+  page.$('menu').click();
+  press(page, '再玩上一關');
+  run(page, 1200);
+  assert.equal(world.notice?.number, 7);
+  page.$('menu').click();
+  run(page, 200);
+  press(page, '再玩上一關');
+  run(page, 2500);
+  assert.equal(game().level.number, 7, 'stuck in front of the sign');
+  assert.ok(world.open && !world.notice);
+
   // The board with a level picked from the list stays open until it is there.
   page.$('choose').click();
   run(page, 900);
@@ -135,7 +148,7 @@ test('a level that is not laid out yet says so, and can be called off', async ()
   run(page, 400);
   page.$('dialog-close').click();
   run(page, 4000);
-  assert.equal(game().level.number, 8, 'closing the board has to call it off');
+  assert.equal(game().level.number, 7, 'closing the board has to call it off');
   assert.equal(world.at, 'field');
   pick(15);
   press(page, '開始挑戰');
@@ -200,4 +213,14 @@ test('without WebGL a full store of pictures only lets go of the oldest few', ()
   assert.equal(pictures.size, 1470);
   const stage = new SoftStage({ getContext: () => ({}) }, {});
   assert.notEqual(stage.stamps, stage.crowd);
+});
+
+test('a tip leaves the numbers under the parked buses alone, however many lines it has', () => {
+  const [rule] = readFileSync(new URL('../style.css', import.meta.url), 'utf8').match(/#tip \{[^}]*\}/);
+  const [, top, lift] = rule.match(/top: calc\(var\(--u\) \* (\d+)\); transform: translate\(-50%, max\(-50%, calc\(var\(--u\) \* -(\d+)\)\)\)/).map(Number);
+  // The tags are 32 units high and hang 53 below the middle of the bays; see `drawStation`.
+  assert.ok(top - lift >= 438 + 53 + 32 / 2);
+  // Said while every bay is taken, so it has to fit on one line of the smallest phones: 300 pixels, 13 a character.
+  const [, words] = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8').match(/showTip\('(卡住了[^']*)'\)/);
+  assert.ok(words.length * 13 + 2 * 18 * 0.62 <= 300, words);
 });
