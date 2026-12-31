@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
-import { FEATURE_LEVELS, generateLevel, isMessy, levelSpec, replaySolution } from '../src/generator.js';
-import { CAR_TYPES, carBox, exitCorridor, garageBox, overlaps } from '../src/geometry.js';
+import { BELT, FEATURE_LEVELS, SET_ASIDE, generateLevel, isMessy, levelSpec, replaySolution } from '../src/generator.js';
+import { CAR_TYPES, box, carBox, exitCorridor, garageBox, overlaps } from '../src/geometry.js';
 
 const COUNT = 1000;
 const WORKERS = 6;
@@ -34,8 +34,35 @@ test('no vehicles or garages overlap', () => {
 test('no car has a garage in its exit path', () => {
   for (const level of levels) {
     for (const car of level.cars) {
+      if (car.belt) continue;
       assert.ok(!level.garages.some((g) => overlaps(exitCorridor(car), garageBox(g))), `level ${level.number}`);
     }
+  }
+});
+
+test('the belt runs clear of every other vehicle, and every bus on it can get away in the end', () => {
+  let open = 0;
+  let closed = 0;
+  for (const level of levels.filter((l) => l.belt)) {
+    const { belt } = level;
+    const strip = box(0, belt.y, 0, belt.outer * 2, BELT.height);
+    const riders = level.cars.filter((car) => car.belt);
+    assert.ok(riders.length >= 3, `level ${level.number}: ${riders.length} buses on the belt`);
+    assert.equal(new Set(riders.map((car) => car.slot)).size, riders.length);
+    // The hidden part of the loop is long enough for a bus to turn round out of sight.
+    assert.ok(belt.slots * BELT.pitch >= belt.reach * 2 + CAR_TYPES.l.width * 2, `level ${level.number}: loop too short`);
+    for (const car of level.cars) if (!car.belt) assert.ok(!overlaps(carBox(car), strip) && !overlaps(exitCorridor(car), strip), `level ${level.number}`);
+    assert.ok(belt.columns.length > 0 && belt.columns.every((column) => column.every((id) => !level.cars[id].belt)));
+    if (belt.columns[0].length) closed++;
+    else open++;
+  }
+  assert.ok(open > 40 && closed > 40, `${open} open, ${closed} closed`);
+});
+
+test('every vehicle stands straight and passengers wait on both sides', () => {
+  for (const level of levels) {
+    assert.ok(level.cars.every((car) => car.angle % 90 === 0), `level ${level.number}`);
+    assert.ok(level.leftCount > 0 && level.leftCount < level.queue.length, `level ${level.number}`);
   }
 });
 
@@ -61,7 +88,7 @@ test('car counts stay near the difficulty curve', () => {
 
 test('features appear on their introduction level and never before', () => {
   const present = {
-    twoRoads: (l) => l.leftCount > 0 && l.leftCount < l.queue.length,
+    belt: (l) => Boolean(l.belt),
     ice: (l) => l.cars.some((c) => c.ice),
     masks: (l) => l.masks?.length > 0,
     link: (l) => l.cars.some((c) => c.linkedTo !== undefined),
@@ -70,6 +97,10 @@ test('features appear on their introduction level and never before', () => {
     lock: (l) => l.cars.some((c) => c.lockedBy !== undefined),
   };
   for (const [feature, check] of Object.entries(present)) {
+    if (SET_ASIDE.includes(feature)) {
+      assert.ok(!levels.some(check), `${feature} is set aside`);
+      continue;
+    }
     const first = FEATURE_LEVELS[feature];
     assert.ok(check(levels[first - 1]), `${feature} missing on ${first}`);
     assert.ok(!levels.slice(0, first - 1).some(check), `${feature} appears before ${first}`);
@@ -83,9 +114,9 @@ test('an attentive bot loses more often on harder tiers', () => {
   assert.ok(normal < 0.75 && hard < normal - 0.1 && extreme < hard, `${normal} ${hard} ${extreme}`);
 });
 
-test('from level 25 every level mixes at least two mechanics, and neighbours differ', () => {
+test('neighbouring levels lean on different tricks', () => {
   const mechanics = {
-    twoRoads: (l) => l.leftCount > 0 && l.leftCount < l.queue.length,
+    belt: (l) => Boolean(l.belt),
     ice: (l) => l.cars.some((c) => c.ice),
     masks: (l) => l.masks?.length > 0,
     link: (l) => l.cars.some((c) => c.linkedTo !== undefined),
@@ -94,18 +125,14 @@ test('from level 25 every level mixes at least two mechanics, and neighbours dif
     lock: (l) => l.cars.some((c) => c.lockedBy !== undefined),
   };
   const mixOf = (l) => Object.keys(mechanics).filter((name) => mechanics[name](l)).join('+');
-  for (const level of levels.slice(24)) assert.ok(mixOf(level).split('+').length >= 2, `level ${level.number}: ${mixOf(level)}`);
+  for (const level of levels.slice(24)) assert.ok(mixOf(level), `level ${level.number} is plain`);
   const distinct = new Set(levels.slice(24, 124).map(mixOf));
-  assert.ok(distinct.size >= 30, `only ${distinct.size} combinations in levels 25-124`);
+  assert.ok(distinct.size >= (SET_ASIDE.length ? 9 : 30), `only ${distinct.size} combinations in levels 25-124`);
 });
 
-test('messy levels from 40 on pack more vehicles than plain ones, at many headings', () => {
+test('big piles from level 40 on pack more vehicles than plain levels', () => {
   const messy = levels.slice(39).filter((level) => isMessy(level.number));
   const average = messy.reduce((sum, level) => sum + level.cars.length, 0) / messy.length;
   assert.ok(average >= 54, `average ${average}`);
-  for (const level of messy) {
-    assert.ok(level.cars.length >= 48, `level ${level.number}: ${level.cars.length}`);
-    const headings = new Set(level.cars.map((c) => Math.round(c.angle) % 180));
-    assert.ok(headings.size >= 4, `level ${level.number}: ${headings.size} headings`);
-  }
+  for (const level of messy) assert.ok(level.cars.length >= 48, `level ${level.number}: ${level.cars.length}`);
 });

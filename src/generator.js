@@ -8,14 +8,20 @@ import { createRng, mixSeed } from './rng.js';
 export const FEATURE_LEVELS = { belt: 8, mystery: 7, garage: 10, ice: 13, masks: 16, lock: 19, link: 23 };
 export const TIERS = ['簡單', '普通', '困難', '超難'];
 
+// Set aside for a calmer car park, the way the comfortable version looks: no hidden colors, locks or garages.
+// Empty this list to bring them back.
+export const SET_ASIDE = ['mystery', 'lock', 'garage'];
+
 const HALF_WIDTH = 59;
 const LOT_ASPECT = 0.76;
-const DENSITY = 0.74;
+const DENSITY = 0.58;
 const SLACK = 1.25;
 const GAP = 0.45;
+// Seen from the camera a vehicle hides what stands right behind it, so rows keep enough distance to show their sides.
+const ROW_GAP = 2.9;
 const CAR_WIDTH = CAR_TYPES.s.width;
-// The conveyor belt: spacing and speed (units per second) are measured, the tunnels hide the ends of the loop.
-export const BELT = { pitch: 10.7, speed: 7.2, height: 21, tunnel: 19, hidden: 9 };
+// The conveyor belt. The tunnels hide the ends of its loop.
+export const BELT = { pitch: 10.7, height: 21, tunnel: 19, hidden: 9 };
 const LAYOUTS_TRIED = [4, 12, 16, 14];
 const PRESSURE_STEPS = 5;
 const MIN_RUN = 2;
@@ -56,7 +62,7 @@ export function tierOf(level) {
 
 // Every level past the tutorials puts one or more unlocked mechanics in the spotlight: they are sure to appear and come
 // in bigger doses, so neighbouring levels lean on different tricks instead of all sharing the same loose mix.
-const MIXABLE = ['mystery', 'garage', 'ice', 'masks', 'lock', 'link', 'belt'];
+const MIXABLE = ['mystery', 'garage', 'ice', 'masks', 'lock', 'link', 'belt'].filter((name) => !SET_ASIDE.includes(name));
 
 function spotlightOf(level, tier) {
   const unlocked = MIXABLE.filter((name) => level > FEATURE_LEVELS[name]);
@@ -80,7 +86,7 @@ export function levelSpec(level) {
   const spotlight = spotlightOf(level, tier);
   const mix = lerp(0.4, 0.6, progress);
   const feature = (name, options, heavy) => {
-    if (level < FEATURE_LEVELS[name]) return null;
+    if (level < FEATURE_LEVELS[name] || SET_ASIDE.includes(name)) return null;
     if (level === FEATURE_LEVELS[name]) return { chance: 1, ...options };
     return spotlight.includes(name) ? { chance: 1, ...options, ...heavy } : { chance: mix, ...options };
   };
@@ -123,7 +129,7 @@ function insideArea(b, area) {
 
 // The car park is one block of vehicles, or two with the conveyor belt running between them.
 function planLot(rng, spec) {
-  const space = [0, 1, 2].reduce((sum, i) => sum + spec.typeWeights[i] * CAR_TYPES['sml'[i]].length, 0) * CAR_WIDTH;
+  const space = [0, 1, 2].reduce((sum, i) => sum + spec.typeWeights[i] * CAR_TYPES['sml'[i]].length, 0) * (CAR_WIDTH + ROW_GAP * 0.7);
   const sizeFor = (cars) => (cars * space) / DENSITY;
   const withBelt = Boolean(spec.belt) && rng.chance(spec.belt.chance);
   if (!withBelt) {
@@ -131,15 +137,18 @@ function planLot(rng, spec) {
     const height = Math.max(17, (sizeFor(spec.cars) / width / 4) * SLACK);
     return { belt: null, areas: [{ left: -width, right: width, top: -height, bottom: height, share: 1, home: 0 }] };
   }
-  const reach = Math.min(39, 11 + spec.cars * 0.43);
+  // Work out how wide the lot gets when it fills the space between the road and the buttons.
+  const guess = Math.round(spec.cars * 0.18);
+  const filled = sizeFor(spec.cars - guess);
+  const outer = Math.min(64, Math.max(38, (46.8 + Math.sqrt(2190 + 18.96 * filled)) / 9.48));
+  const reach = outer - BELT.tunnel;
   const slots = Math.ceil((reach * 2 + BELT.hidden * 2) / BELT.pitch);
-  const count = Math.min(slots - (slots > 7 && rng.chance(0.6) ? 1 : 0), Math.floor(spec.cars * 0.4));
+  const count = Math.min(slots - (slots > 6 && rng.chance(0.6) ? 1 : 0), Math.floor(spec.cars * 0.4));
   const rest = spec.cars - count;
-  const outer = reach + BELT.tunnel;
-  const width = Math.min(outer - 2, Math.max(outer * 0.72, sizeFor(rest) / ((outer * 2) / LOT_ASPECT - BELT.height - 5) / 2));
-  const share = 0.4 + rng.next() * 0.14;
-  const tall = (part) => Math.max(20, (sizeFor(rest * part) / width / 2) * SLACK);
-  const near = BELT.height / 2 + 2.5;
+  const width = Math.min(HALF_WIDTH, outer * 0.92);
+  const share = 0.4 + rng.next() * 0.12;
+  const tall = (part) => Math.max(22, (sizeFor(rest * part) / width / 2) * SLACK);
+  const near = BELT.height / 2 + 3.5;
   // A closed belt has the upper block spread out over its whole length, so the first bus on it has to be dug free.
   const closed = rng.chance(spec.level < 16 ? 0.85 : 0.6);
   const upper = closed ? Math.max(width, reach) : width;
@@ -213,7 +222,7 @@ function placeCars(rng, spec, { areas, belt }, garages, count) {
         const y = (top + bottom) / 2;
         const score = ((area.flat ?? 1) * (x / spanX) ** 2 + ((y - area.home) / spanY) ** 2) * (0.72 + 0.56 * rng.next());
         if (best && score >= best.score) return;
-        for (const t of taken) if (left < t.right + GAP - 0.01 && right > t.left - GAP + 0.01 && top < t.bottom + GAP - 0.01 && bottom > t.top - GAP + 0.01) return;
+        for (const t of taken) if (left < t.right + GAP - 0.01 && right > t.left - GAP + 0.01 && top < t.bottom + ROW_GAP - 0.01 && bottom > t.top - ROW_GAP + 0.01) return;
         best = { score, x, y, upright, left, right, top, bottom };
       };
       const first = rng.chance(0.5);
@@ -232,8 +241,8 @@ function placeCars(rng, spec, { areas, belt }, garages, count) {
             consider(t.left - GAP - w, top, w, h, upright);
           }
           for (const left of [t.left, t.right - w]) {
-            consider(left, t.bottom + GAP, w, h, upright);
-            consider(left, t.top - GAP - h, w, h, upright);
+            consider(left, t.bottom + ROW_GAP, w, h, upright);
+            consider(left, t.top - ROW_GAP - h, w, h, upright);
           }
         }
       }

@@ -183,14 +183,18 @@ function introduce() {
   else {
     const fresh = Object.keys(FEATURE_TIPS).find((name) => !store.seen[name] && FEATURE_TIPS[name].found(game.level));
     if (!fresh) return;
-    scene.introduced = fresh;
+    store.seen[fresh] = true;
     showTip(FEATURE_TIPS[fresh].text);
   }
 }
 
+const TIP_TIME = 5000;
+let tipTimer = 0;
 function showTip(text) {
   $('tip').textContent = text;
   $('tip').hidden = false;
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => ($('tip').hidden = true), TIP_TIME);
 }
 
 const sideways = matchMedia('(orientation: landscape) and (max-height: 520px) and (pointer: coarse)');
@@ -354,7 +358,6 @@ function sendCar(id, airlift) {
   scene.hintCar = -1;
   scene.settled = false;
   $('tip').hidden = true;
-  if (scene.introduced) store.seen[scene.introduced] = true;
   sendOff(id, result.slot, airlift, from);
   if (result.follower) sendOff(result.follower.id, result.follower.slot, false);
   (airlift ? sounds.tool : sounds.drive)();
@@ -515,7 +518,7 @@ function advanceMover(mover, dt) {
     for (let i = 0; i < 10; i++) puff(pose.x, pose.y, { spread: 26 * u, size: 7 * u, drift: 0.03 * u });
     return true;
   }
-  const occupied = scene.leaving.some((other) => other.slot === mover.slot && other.t < FULL_PAUSE + REVERSE_TIME);
+  const occupied = scene.leaving.some((other) => other.slot === mover.slot && other.pose.x < target.x + 100 * u);
   const limit = occupied ? Math.max(mover.travelled, mover.total - 150 * u) : mover.total;
   const launch = Math.min(1, 0.45 + (0.55 * mover.age) / LAUNCH_TIME);
   const brake = Math.max(0.3, Math.min(1, (mover.total - mover.travelled) / (BRAKE_DISTANCE * u)) ** 0.6);
@@ -547,7 +550,7 @@ function celebrateFullCar({ pose }) {
   const { u } = renderer;
   const x = pose.x - 6 * u;
   const y = pose.y - 34 * u;
-  for (let i = 0; i < 17; i++) puff(x, y, { z: 8 * u, spread: 21 * u, size: 12.5 * u, life: 420, rise: 0.05 * u, drift: 0.035 * u });
+  for (let i = 0; i < 17; i++) puff(x, y, { z: 8 * u, spread: 25 * u, size: 15 * u, life: 460, rise: 0.05 * u, drift: 0.035 * u });
   scene.combo = scene.time - scene.lastFull < COMBO_TIME ? scene.combo + 1 : 1;
   scene.lastFull = scene.time;
   store.bestCombo = Math.max(store.bestCombo, scene.combo);
@@ -590,19 +593,18 @@ function turnRing() {
 
 // Passengers leave their row one after the other, so each row turns into a little file that runs to the bus.
 function sendWalkers(boarded) {
-  const { u } = renderer;
   const rows = [...new Set(boarded.map(({ row }) => row))];
   const places = new Map();
   for (const { id, slot, full, color, cell, lane, row } of boarded) {
     const person = scene.crowd.leave(cell);
-    const start = person ? { x: person.x, y: person.y } : renderer.ringSpot(row, lane);
-    const route = renderer.boardingRoute(start, slot, game.slots.length);
-    const { path, length: distance } = curveThrough(route);
+    const spot = renderer.ringSpot(row - scene.ringPhase, lane);
     const place = places.get(row) ?? 0;
     places.set(row, place + 1);
-    const wait = rows.indexOf(row) * ROW_FILE_GAP + place * FILE_GAP;
-    const duration = Math.max(240, distance / (RUN_SPEED * u));
-    scene.walkers.push({ id, color, path, distance, lift: route.lift, duration, t: -wait / duration, x: start.x, y: start.y, z: 0, size: 1, heading: Math.PI / 2, seed: place });
+    // Until it is their turn they stay in their row and go on turning with the ring.
+    scene.walkers.push({
+      id, color, slot, lane, row: row - scene.ringPhase, wait: rows.indexOf(row) * ROW_FILE_GAP + place * FILE_GAP, dx: person ? person.x - spot.x : 0, dy: person ? person.y - spot.y : 0,
+      t: 0, path: null, x: person?.x ?? spot.x, y: person?.y ?? spot.y, z: 0, size: 1, heading: Math.PI / 2, seed: place,
+    });
     scene.boarding.set(id, (scene.boarding.get(id) ?? 0) + 1);
     if (full) scene.leaving.push({ id, slot, t: 0, smoked: 0, pose: { ...renderer.slotPose(slot, game.slots.length) } });
   }
@@ -627,6 +629,21 @@ function curveThrough({ start, via, end }) {
 
 function advanceWalker(walker, dt) {
   const { u } = renderer;
+  if (walker.wait > 0) {
+    walker.wait -= dt;
+    walker.row -= dt / ROW_TIME;
+    const spot = renderer.ringSpot(walker.row, walker.lane);
+    walker.dx *= 0.98 ** dt;
+    walker.dy *= 0.98 ** dt;
+    walker.x = spot.x + walker.dx;
+    walker.y = spot.y + walker.dy;
+    return true;
+  }
+  if (!walker.path) {
+    const route = renderer.boardingRoute({ x: walker.x, y: walker.y }, walker.slot, game.slots.length);
+    const { path, length } = curveThrough(route);
+    Object.assign(walker, { path, distance: length, lift: route.lift, duration: Math.max(240, length / (RUN_SPEED * u)) });
+  }
   walker.t += dt / walker.duration;
   const t = Math.min(1, Math.max(0, walker.t));
   const at = pointOn(walker.path, t * walker.distance);

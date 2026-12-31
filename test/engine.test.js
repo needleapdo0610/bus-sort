@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BASE_SLOTS, ENTRY_ROW, Game, LANES, LEFT_ENTRY_ROW, MAX_SLOTS, RING_ROWS, STATUS } from '../src/engine.js';
+import { BASE_SLOTS, ENTRY_ROW, GATE_ROWS, Game, LANES, LEFT_ENTRY_ROW, MAX_SLOTS, RING_ROWS, STATUS, VIP_SLOT, adoptOldBoard } from '../src/engine.js';
 import { CAR_TYPES } from '../src/geometry.js';
 import { shuffleCarColors } from '../src/bots.js';
 import { generateLevel } from '../src/generator.js';
@@ -9,6 +9,8 @@ import { createRng } from '../src/rng.js';
 const car = (color, extra = {}) => ({ x: 0, y: 0, angle: 0, type: 's', color, blockers: [], ...extra });
 const people = (...runs) => runs.flatMap(([color, n]) => Array(n).fill(color));
 const SEATS = CAR_TYPES.s.capacity;
+// More passengers than the ring holds, in whole buses.
+const FULL_RING = Math.ceil((RING_ROWS * LANES) / SEATS) * SEATS;
 const makeLevel = (cars, queue, garages = []) => ({ cars, queue, garages });
 const drive = (game, id, options) => {
   const result = game.dispatch(id, options);
@@ -41,12 +43,12 @@ test('the first arrival of a color fills first, wherever its passengers are on t
 });
 
 test('a passenger beyond a full ring cannot board', () => {
-  const crowd = RING_ROWS * LANES;
-  const game = new Game(makeLevel([...Array(crowd / SEATS).fill(1), 0].map((c) => car(c)), people([1, crowd], [0, SEATS])));
-  drive(game, crowd / SEATS);
-  assert.equal(game.waiting(), crowd + SEATS);
+  const cars = FULL_RING / SEATS;
+  const game = new Game(makeLevel([...Array(cars).fill(1), 0].map((c) => car(c)), people([1, FULL_RING], [0, SEATS])));
+  drive(game, cars);
+  assert.equal(game.waiting(), FULL_RING + SEATS);
   drive(game, 0);
-  assert.equal(game.waiting(), crowd - SEATS);
+  assert.equal(game.waiting(), FULL_RING - SEATS);
 });
 
 test('turning the ring row by row ends in the same state as boarding at once', () => {
@@ -72,7 +74,7 @@ test('turning the ring row by row ends in the same state as boarding at once', (
 });
 
 test('full slots with nobody to board is stuck, and each remedy unsticks it', () => {
-  const level = makeLevel([...Array(BASE_SLOTS).fill(1), ...Array((RING_ROWS * LANES) / SEATS).fill(0)].map((c) => car(c)), people([0, RING_ROWS * LANES], [1, SEATS * BASE_SLOTS]));
+  const level = makeLevel([...Array(BASE_SLOTS).fill(1), ...Array(FULL_RING / SEATS).fill(0)].map((c) => car(c)), people([0, FULL_RING], [1, SEATS * BASE_SLOTS]));
   const stuck = () => {
     const game = new Game(level);
     for (let id = 0; id < BASE_SLOTS; id++) drive(game, id);
@@ -92,8 +94,68 @@ test('full slots with nobody to board is stuck, and each remedy unsticks it', ()
   assert.ok(sorted.isWon());
 });
 
-test('a new game starts with four slots', () => {
-  assert.equal(new Game(generateLevel(1)).slots.length, 4);
+test('a new game starts with four slots and a free VIP bay', () => {
+  const game = new Game(generateLevel(1));
+  assert.equal(game.slots.length, 4);
+  assert.equal(game.vip, -1);
+});
+
+test('everyone standing in the opening gets off at once, and nobody else', () => {
+  const crowd = RING_ROWS * LANES;
+  const game = new Game(makeLevel([car(0, { type: 'l' })], Array(crowd).fill(0)));
+  game.fillRing();
+  assert.equal(game.head, crowd);
+  game.dispatch(0);
+  assert.equal(game.boardAtGate().length, 0);
+  game.arrive(0);
+  const boarded = game.boardAtGate();
+  assert.equal(boarded.length, (GATE_ROWS * 2 + 1) * LANES);
+  assert.deepEqual([boarded[0].row, boarded[0].lane], [-GATE_ROWS, LANES - 1]);
+  assert.ok(boarded.every(({ row }) => Math.abs(row) <= GATE_ROWS));
+});
+
+test('the VIP bay takes one vehicle, however full the slots are, and is free again once it leaves', () => {
+  const cars = [car(1), car(1), car(1), car(1), car(0, { blockers: [5] }), car(2)];
+  const game = new Game(makeLevel(cars, people([0, SEATS], [2, SEATS], [3, FULL_RING], [1, SEATS * 4])));
+  for (const id of [0, 1, 2, 3]) drive(game, id);
+  assert.equal(game.freeSlots(), 0);
+  assert.equal(game.dispatch(4).reason, 'blocked');
+  assert.equal(game.dispatch(4, { airlift: true }).slot, VIP_SLOT);
+  assert.equal(game.vip, 4);
+  assert.equal(game.dispatch(5, { airlift: true }).reason, 'vip');
+  const copy = new Game(game.level, JSON.parse(JSON.stringify(game.snapshot())));
+  assert.equal(copy.vip, 4);
+  game.settleTransit();
+  game.boardAll();
+  assert.equal(game.status[4], STATUS.GONE);
+  assert.equal(game.vip, -1);
+  assert.equal(game.freeSlots(), 0);
+});
+
+test('a bus on the belt leaves once any one column is clear', () => {
+  const cars = [car(0), car(1), car(2, { belt: true, blockers: [0] })];
+  const level = { ...makeLevel(cars, people([0, SEATS], [1, SEATS], [2, SEATS])), belt: { columns: [[0], [1]] } };
+  const game = new Game(level);
+  assert.equal(drive(game, 2).reason, 'blocked');
+  drive(game, 1);
+  assert.ok(drive(game, 2).ok);
+});
+
+test('a board saved with the bigger ring keeps every passenger in order', () => {
+  const OLD = 30 * LANES;
+  const queue = Array.from({ length: 200 }, (_, i) => (i * 7) % 5);
+  const ring = Array.from({ length: OLD }, (_, i) => 10 + (i % 3));
+  ring[5] = -1;
+  const state = { ring, exitRow: 4, head: 40, leftEnd: 60, queue, masked: true, slots: [-1, -1, -1, -1], parked: [], status: [1], colors: [0], filled: [0], revealed: [true] };
+  const { level, state: adopted } = adoptOldBoard({ cars: [car(0)], garages: [], queue, masks: [[0, 8], [44, 52]] }, state);
+  const game = new Game(level, adopted);
+  assert.equal(game.waiting(), OLD - 1 + 160);
+  assert.equal(game.ring.length, RING_ROWS * LANES);
+  const kept = OLD - 1 - RING_ROWS * LANES;
+  assert.deepEqual(game.queue.slice(kept), queue.slice(40));
+  assert.equal(game.leftEnd, kept + 20);
+  assert.ok(!game.isMasked(0) && game.isMasked(kept + 4) && !game.isMasked(kept + 12));
+  assert.equal(game.vip, -1);
 });
 
 test('mystery color is revealed once unblocked', () => {
@@ -112,7 +174,7 @@ test('garage releases its cars one at a time', () => {
   assert.ok(drive(game, 1).ok);
 });
 
-test('locked car needs the key car to leave, airlift ignores locks and blockers', () => {
+test('locked car needs the key car to leave, the VIP pick ignores locks and blockers', () => {
   const level = makeLevel([car(0, { keyFor: 1 }), car(1, { lockedBy: 0, blockers: [0] })], people([0, SEATS], [1, SEATS]));
   assert.equal(new Game(level).dispatch(1).reason, 'locked');
   assert.ok(new Game(level).dispatch(1, { airlift: true }).ok);
@@ -144,7 +206,7 @@ test('linked cars leave together and need two free slots', () => {
   assert.equal(game.status[3], STATUS.GONE);
 });
 
-test('a linked car waits for its blocked partner, and the helicopter breaks the link', () => {
+test('a linked car waits for its blocked partner, and the VIP pick breaks the link', () => {
   const cars = [car(0), car(1, { linkedTo: 2 }), car(2, { linkedTo: 1, blockers: [0] })];
   const level = makeLevel(cars, people([0, SEATS], [1, SEATS], [2, SEATS]));
   assert.equal(new Game(level).dispatch(1).reason, 'linked');
@@ -190,7 +252,7 @@ function assertConsistent(game, label) {
   game.status.forEach((_, id) => (balance[game.colors[id]] = (balance[game.colors[id]] ?? 0) + game.seatsLeft(id)));
   [...game.queue.slice(game.head), ...game.ring.filter((c) => c >= 0)].forEach((c) => balance[c]--);
   assert.ok(Object.values(balance).every((n) => n === 0), `${label}: passengers do not match seats`);
-  const inSlots = game.slots.filter((id) => id >= 0).sort((a, b) => a - b);
+  const inSlots = [game.vip, ...game.slots].filter((id) => id >= 0).sort((a, b) => a - b);
   const expected = game.status.flatMap((s, id) => (s === STATUS.TRANSIT || s === STATUS.PARKED ? [id] : []));
   assert.deepEqual(inSlots, expected, `${label}: slots do not match statuses`);
 }
@@ -209,7 +271,7 @@ test('random play with boosters stays consistent and can always be finished', ()
         stuckCount++;
         if (roll < 0.3 && game.slots.length < MAX_SLOTS) game.addSlot();
         else assert.ok(game.sortPassengers());
-      } else if (roll < 0.05 && game.hasFreeSlot()) {
+      } else if (roll < 0.05 && game.vip < 0) {
         const lot = game.status.flatMap((s, id) => (s === STATUS.LOT ? [id] : []));
         if (lot.length) assert.ok(game.dispatch(rng.pick(lot), { airlift: true }).ok);
       } else if (roll < 0.08) {

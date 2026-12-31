@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Screen sizes</title>
+<!-- Shows the game at several screen sizes at once: sizes.html?sizes=390x844,320x568&q=level=30 -->
+<!-- hud=white or hud=black hides the board, to look at the buttons alone. theme=dark, click=#selector and save=<url> are optional. -->
+<style>
+  body { margin: 0; background: #888; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+  iframe { border: 0; background: #fff; }
+</style>
+<script type="module">
+  const params = new URLSearchParams(location.search);
+  if (params.has('clear')) localStorage.clear();
+  if (params.has('save')) localStorage.setItem('bus-sort-save-v1', JSON.stringify(await (await fetch(params.get('save'))).json()));
+  const errors = document.createElement('pre');
+  for (const size of (params.get('sizes') ?? '390x844,360x640,320x568').split(',')) {
+    const [width, height] = size.split('x').map(Number);
+    const frame = document.createElement('iframe');
+    frame.width = width;
+    frame.height = height;
+    frame.src = '../index.html' + (params.has('q') ? '?' + params.get('q') : '');
+    document.body.append(frame);
+    frame.addEventListener('load', async () => {
+      const page = frame.contentWindow;
+      page.addEventListener('error', (event) => (errors.textContent += `${size} ${event.message}\n`));
+      const root = page.document.documentElement;
+      if (params.has('theme')) root.dataset.theme = params.get('theme');
+      if (params.has('hud')) {
+        const style = page.document.createElement('style');
+        style.textContent = `canvas { visibility: hidden !important } html, body, body * { background-color: transparent } html, body, #stage { background: ${params.get('hud')} !important }`;
+        page.document.head.append(style);
+      }
+      for (const selector of params.getAll('click')) {
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        page.document.querySelector(selector)?.click();
+      }
+    });
+  }
+  document.body.append(errors);
+</script>

@@ -17,7 +17,10 @@ const SLOT_COLUMNS = 7;
 const SLOT_TILT = (15 * Math.PI) / 180;
 const BAY_SCALE = 4.7;
 const ROOF = 5.1;
+// Design units per second, measured on screen so that every level's belt looks equally unhurried.
+const BELT_SPEED = 28.5;
 const HIDDEN_COLOR = -1;
+const TUNNEL_TURN = 0.2;
 const ROW_GAP = 20.5;
 const LANE_GAP = 18;
 const PERSON = 1.15;
@@ -167,7 +170,7 @@ export class Renderer {
   ringSpot(row, lane) {
     const { cx, cy } = this.ring;
     const angle = Math.PI / 2 - (row / RING_ROWS) * Math.PI * 2;
-    const r = (72 + LANE_GAP * lane) * this.u;
+    const r = (73 + 18.6 * lane) * this.u;
     return { x: cx + Math.cos(angle) * r, y: cy + Math.sin(angle) * r * GROUND };
   }
 
@@ -213,11 +216,15 @@ export class Renderer {
     return { x: this.originX + car.x * this.scale, y: this.originY + car.y * this.scale * GROUND, z: 0, heading: (car.angle * Math.PI) / 180, scale: this.scale };
   }
 
+  beltShift(beltTime) {
+    return ((beltTime / 1000) * BELT_SPEED * this.u) / this.scale;
+  }
+
   // Where the belt has carried a bus to, in car park units, or null while it is inside a tunnel.
   beltPlace(car, beltTime) {
     const { belt } = this.level;
     const loop = belt.slots * BELT.pitch;
-    const x = ((((car.slot * BELT.pitch + (beltTime / 1000) * BELT.speed) % loop) + loop) % loop) - loop / 2;
+    const x = ((((car.slot * BELT.pitch + this.beltShift(beltTime)) % loop) + loop) % loop) - loop / 2;
     return { x, inside: Math.abs(x) > belt.reach - CAR_TYPES.s.width * 0.4, hidden: Math.abs(x) > belt.reach + 7 };
   }
 
@@ -410,13 +417,13 @@ export class Renderer {
       ctx.fillRect(-0.1, -500, 1.4, 1000);
     });
     const step = BELT.pitch / 2;
-    const shift = ((beltTime / 1000) * BELT.speed) % step;
+    const shift = this.beltShift(beltTime) % step;
     for (let at = -belt.reach - 2 + shift; at < belt.reach + 2; at += step) stage.drawPicture('ground', rib, x + at * scale, y);
     const stretch = (belt.outer - belt.reach) / 19;
     for (const side of [-1, 1]) {
       const mouth = x + side * belt.reach * scale;
       this.shadow(mouth + side * 9 * scale, y + 2.5 * scale, 38 * scale, 30 * scale, 0, 0.5);
-      stage.drawShape('tunnel', mouth, y, 0, side < 0 ? 0 : Math.PI, scale * stretch, scale, scale * 0.92, [1, 1, 1]);
+      stage.drawShape('tunnel', mouth, y, 0, side < 0 ? TUNNEL_TURN : Math.PI - TUNNEL_TURN, scale * stretch, scale, scale * 0.92, [1, 1, 1]);
     }
   }
 
@@ -507,7 +514,7 @@ export class Renderer {
     }
     for (const mover of scene.movers) this.drawCar(level.cars[mover.id].type, look(mover.id), mover.pose, { arrow: mover.arrow !== false, tilt: mover.tilt ?? 0 });
 
-    for (const w of scene.walkers) if (w.t > 0) this.drawPerson(w.color, w.x, w.y, { z: w.z, size: w.size, heading: w.heading, tilt: 0.12, shadow: w.z < 4 * u });
+    for (const w of scene.walkers) this.drawPerson(w.color, w.x, w.y, { z: w.z, size: w.size, heading: w.heading, tilt: w.t > 0 ? 0.12 : 0, shadow: w.z < 4 * u });
 
     for (const p of scene.puffs) {
       const size = p.r * (p.age < 50 ? 0.55 + (0.45 * p.age) / 50 : 1 - ((p.age - 50) / (p.life - 50)) ** 1.4);
