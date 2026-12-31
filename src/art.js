@@ -62,6 +62,21 @@ export function paintCount(ctx, number, r, fill) {
   write(ctx, String(number), r * 1.2, '#fff', null, 0, r * 0.07);
 }
 
+// The mark on a bus that will leave the belt by itself.
+export function paintNoted(ctx, r) {
+  fillCircle(ctx, 0, 1.2, r, 'rgba(20,25,45,.35)');
+  fillCircle(ctx, 0, 0, r, '#fff');
+  fillCircle(ctx, 0, 0, r * 0.82, '#35bf2e');
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.4, r * 0.02);
+  ctx.lineTo(-r * 0.08, r * 0.34);
+  ctx.lineTo(r * 0.42, -r * 0.3);
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = r * 0.26;
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.stroke();
+}
+
 export function paintSeats(ctx, seats, { tag, dark }, u) {
   fillRound(ctx, -23 * u, -13.5 * u, 46 * u, 27 * u, 8.5 * u, tag);
   write(ctx, String(seats), 21 * u, '#fff', dark, 3.4 * u, 1 * u);

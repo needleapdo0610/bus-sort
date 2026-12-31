@@ -1,4 +1,4 @@
-import { PALETTE, paintBadge, paintCount, paintPlus, paintQuestion, paintSeats, paintVip, rgbOf } from './art.js';
+import { PALETTE, paintBadge, paintCount, paintNoted, paintPlus, paintQuestion, paintSeats, paintVip, rgbOf } from './art.js';
 import { paintBackdrop } from './backdrop.js';
 import { ENTRY_ROW, LANES, LEFT_ENTRY_ROW, RING_ROWS, STATUS, VIP_SLOT } from './engine.js';
 import { BELT, lotBounds } from './generator.js';
@@ -225,12 +225,12 @@ export class Renderer {
     const { belt } = this.level;
     const loop = belt.slots * BELT.pitch;
     const x = ((((car.slot * BELT.pitch + this.beltShift(beltTime)) % loop) + loop) % loop) - loop / 2;
-    return { x, inside: Math.abs(x) > belt.reach - CAR_TYPES.s.width * 0.4, hidden: Math.abs(x) > belt.reach + 7 };
+    return { x, inside: Math.abs(x) > belt.reach - CAR_TYPES.s.width * 0.4, hidden: Math.abs(x) > belt.reach + 9, depth: Math.max(0, Math.min(1, (Math.abs(x) - belt.reach + 0.5) / 7)) };
   }
 
   beltPose(car, beltTime) {
-    const { x, hidden, inside } = this.beltPlace(car, beltTime);
-    return { ...this.lotPose({ x, y: car.y, angle: car.angle }), hidden, inside, lotX: x };
+    const { x, hidden, inside, depth } = this.beltPlace(car, beltTime);
+    return { ...this.lotPose({ x, y: car.y, angle: car.angle }), hidden, inside, depth, lotX: x };
   }
 
   carPose(id, beltTime) {
@@ -282,7 +282,7 @@ export class Renderer {
     const { cx, cy, outer, gate } = this.ring;
     const seat = this.slotPose(slotIndex, slotCount);
     const pull = Math.max(-1, Math.min(1, (seat.x - cx) / (150 * this.u)));
-    const door = { x: seat.x - 3 * this.u, y: seat.y - 12 * this.u };
+    const door = { x: seat.x - 1 * this.u, y: seat.y - 4 * this.u };
     const via = { x: mix(Math.max(cx - gate, Math.min(cx + gate, start.x)), cx + pull * gate * 0.9, 0.55), y: cy + outer * GROUND + 6 * this.u };
     return { start, via, end: door, lift: ROOF * seat.scale * 0.8 };
   }
@@ -397,28 +397,25 @@ export class Renderer {
     }
   }
 
-  drawBelt(level, beltTime) {
+  drawBelt(level) {
     const { belt } = level;
     const { scale, stage } = this;
     const { x, y } = this.lotPose({ x: 0, y: belt.y, angle: 0 });
-    const long = belt.reach * 2 + 8;
+    const long = belt.reach * 2 + 26;
     const strip = stage.picture('belt', long * scale, BELT.height * scale * GROUND, (ctx) => {
       const [w, h] = [long * scale, BELT.height * scale * GROUND];
       const fill = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
       [['#a2a5a9', 0], ['#a2a5a9', 0.05], ['#7f8286', 0.06], ['#898c90', 0.5], ['#85888c', 0.93], ['#a6a9ad', 0.94], ['#94979c', 1]].forEach(([color, at]) => fill.addColorStop(at, color));
       ctx.fillStyle = fill;
       ctx.fillRect(-w / 2, -h / 2, w, h);
+      // It gets dark inside the tunnels.
+      const night = ctx.createLinearGradient(-w / 2, 0, w / 2, 0);
+      const mouth = 12 / long;
+      [[0, 0.8], [mouth * 0.75, 0.62], [mouth * 1.25, 0], [1 - mouth * 1.25, 0], [1 - mouth * 0.75, 0.62], [1, 0.8]].forEach(([at, dark]) => night.addColorStop(at, `rgba(22,22,58,${dark})`));
+      ctx.fillStyle = night;
+      ctx.fillRect(-w / 2, -h / 2, w, h);
     });
     stage.drawPicture('ground', strip, x, y);
-    const rib = stage.picture('rib', 3, BELT.height * scale * GROUND * 0.86, (ctx) => {
-      ctx.fillStyle = 'rgba(66,68,82,.13)';
-      ctx.fillRect(-1.5, -500, 1.4, 1000);
-      ctx.fillStyle = 'rgba(255,255,255,.1)';
-      ctx.fillRect(-0.1, -500, 1.4, 1000);
-    });
-    const step = BELT.pitch / 2;
-    const shift = this.beltShift(beltTime) % step;
-    for (let at = -belt.reach - 2 + shift; at < belt.reach + 2; at += step) stage.drawPicture('ground', rib, x + at * scale, y);
     const stretch = (belt.outer - belt.reach) / BELT.tunnel;
     for (const side of [-1, 1]) {
       const mouth = x + side * belt.reach * scale;
@@ -436,7 +433,7 @@ export class Renderer {
 
     this.drawSlots(count);
     this.drawCrowd(scene.crowd, time);
-    if (level.belt) this.drawBelt(level, scene.beltTime);
+    if (level.belt) this.drawBelt(level);
 
     level.garages.forEach((garage, i) => {
       const pose = this.lotPose(garage);
@@ -465,11 +462,16 @@ export class Renderer {
         pose.x += shove.dx * push;
         pose.y += shove.dy * push * GROUND;
       }
-      const called = scene.picking || id === scene.hintCar;
+      const waiting = scene.beltCalls?.includes(id) ?? false;
+      const called = scene.picking || waiting || id === scene.hintCar;
       const lift = called ? (0.5 + 0.5 * Math.sin(time / 170 + (scene.picking ? id : 0))) : 0;
       pose.z = lift * 2 * this.scale;
       const pop = scene.pops?.get(id);
-      this.drawCar(car.type, look(id), pose, { light: 1 + lift * 0.16, grow: pop === undefined ? 1 : 1 + 0.16 * Math.sin(Math.min(1, pop / 260) * Math.PI) });
+      this.drawCar(car.type, look(id), pose, { arrow: !pose.inside, light: (1 + lift * 0.16) * (1 - 0.6 * (pose.depth ?? 0)), shadow: !pose.inside, grow: pop === undefined ? 1 : 1 + 0.16 * Math.sin(Math.min(1, pop / 260) * Math.PI) });
+      if (waiting && !pose.inside) {
+        const r = 2.5 * this.scale;
+        stage.drawPicture('top', stage.picture('noted', r * 2 + 6, r * 2 + 6, (ctx) => paintNoted(ctx, r)), pose.x + 2.6 * this.scale, pose.y - pose.z * RISE - CAR_TYPES[car.type].length * 0.4 * this.scale * GROUND - ROOF * RISE * this.scale);
+      }
       if (!game.revealed[id]) {
         const s = 5 * this.scale;
         const mark = stage.picture('lot-question', s * 1.4, s * 1.4, (ctx) => paintQuestion(ctx, s));
@@ -538,8 +540,10 @@ export class Renderer {
         ctx.arc(0, 0, 17, 0, Math.PI * 2);
         ctx.stroke();
       }, 3);
-      const t = r.age / r.life;
-      stage.drawPicture('top', entry, r.x, r.y, { scaleX: (0.12 + 0.5 * Math.sqrt(t)) * u * 1.5, alpha: (1 - t) * 0.9 });
+      // A dot that opens into a ring, twice, the second one wider and fading.
+      const again = r.age > 200;
+      const t = again ? (r.age - 200) / (r.life - 200) : r.age / 200;
+      stage.drawPicture('top', entry, r.x, r.y, { scaleX: (0.1 + (again ? 0.68 : 0.5) * Math.sqrt(t)) * u, alpha: again ? 1 - t * t : 1 });
     }
     stage.render(LIGHT[theme] ?? LIGHT.light);
   }
@@ -551,7 +555,7 @@ export class Renderer {
     game.level.cars.forEach((car, id) => {
       if (game.status[id] !== STATUS.LOT) return;
       const pose = this.carPose(id, beltTime);
-      if (pose.hidden || pose.inside) return;
+      if (pose.hidden || pose.depth > 0.35) return;
       const dx = x - pose.x;
       const dy = (y - pose.y + lift) / GROUND;
       const size = this.sizeOf(car.type);

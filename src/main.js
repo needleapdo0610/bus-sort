@@ -36,8 +36,6 @@ const TURN_TIME = 120;
 const EXIT_PAUSE = 70;
 const EXIT_ACCELERATION = 0.00067;
 const SMOKE_GAP = 11;
-// A bus on the belt that is tapped just before its way is clear waits this long for it.
-const BELT_PATIENCE = 450;
 
 const FEATURE_TIPS = {
   link: { found: ({ cars }) => cars.some((car) => car.linkedTo !== undefined), text: '連結車：兩台會一起開走，需要 2 個空車格' },
@@ -160,7 +158,7 @@ function begin(nextGame) {
   if (game.head === 0 && game.ring.every((color) => color < 0)) game.fillRing();
   scene = {
     game, time: 0, beltTime: 0, ringPhase: 0, settled: false, nudges: new Map(), bumps: [], movers: [], leaving: [], walkers: [], boarding: new Map(),
-    puffs: [], confetti: [], ripples: [], combo: 0, lastFull: -Infinity, picking: false, hintCar: -1, waitingOnBelt: null, finished: false, settles: new Map(), shoves: [],
+    puffs: [], confetti: [], ripples: [], combo: 0, lastFull: -Infinity, picking: false, hintCar: -1, beltCalls: [], finished: false, settles: new Map(), shoves: [],
   };
   setPicking(false);
   closeDialog();
@@ -337,16 +335,30 @@ function beltIsClear(car, ahead = 0) {
 function tapCar(id) {
   const car = game.level.cars[id];
   const airlift = scene.picking;
-  if (car.belt && !airlift && game.hasFreeSlot() && !beltIsClear(car)) {
-    for (let ahead = 50; ahead <= BELT_PATIENCE && !game.isBlocked(id); ahead += 50) {
-      if (!beltIsClear(car, ahead)) continue;
-      scene.waitingOnBelt = { id, until: scene.beltTime + BELT_PATIENCE + 100 };
-      return;
-    }
-    if (!game.isBlocked(id)) toast('前面擋住了，等它轉到空的地方再點');
-    return refuse(id, 'blocked');
-  }
+  if (car.belt && !airlift && !game.isBlocked(id) && (scene.beltCalls.includes(id) || (game.hasFreeSlot() && !beltIsClear(car)))) return callFromBelt(id);
   sendCar(id, airlift);
+}
+
+// A bus on the belt that has no gap in front of it yet is remembered, and leaves by itself once the belt brings it to one.
+// It takes a bay only at that moment. A second tap forgets it again.
+function callFromBelt(id) {
+  const waiting = scene.beltCalls.indexOf(id);
+  if (waiting >= 0) scene.beltCalls.splice(waiting, 1);
+  else {
+    scene.beltCalls.push(id);
+    if (!scene.toldBelt) toast('記住了，轉到空的地方會自己開走');
+    scene.toldBelt = true;
+  }
+  sounds.board(waiting >= 0 ? 0 : 0.6);
+  wake();
+}
+
+function answerBeltCalls() {
+  if (!scene.beltCalls.length) return;
+  scene.beltCalls = scene.beltCalls.filter((id) => game.status[id] === STATUS.LOT && !game.isBlocked(id));
+  // With every bay taken a bus simply rides on, and tries again on its next time round.
+  const next = game.hasFreeSlot() ? scene.beltCalls.find((id) => beltIsClear(game.level.cars[id])) : undefined;
+  if (next !== undefined) sendCar(next, false);
 }
 
 function sendCar(id, airlift) {
@@ -354,6 +366,7 @@ function sendCar(id, airlift) {
   const result = game.dispatch(id, { airlift });
   if (!result.ok) return refuse(id, result.reason);
   if (airlift) store.boosters += 1;
+  scene.beltCalls = scene.beltCalls.filter((call) => call !== id);
   setPicking(false);
   scene.hintCar = -1;
   scene.settled = false;
@@ -368,7 +381,7 @@ function sendCar(id, airlift) {
 function sendOff(id, slot, airlift, from = renderer.carPose(id, scene.beltTime)) {
   scene.nudges.delete(id);
   scene.bumps = scene.bumps.filter((b) => b.id !== id);
-  const mover = { id, airlift, slot, from: { ...from }, slotCount: 0, travelled: 0, age: 0, smoked: 0, pose: { ...from } };
+  const mover = { id, airlift, slot, from: { ...from }, slotCount: 0, travelled: 0, age: 0, smoked: 0, arrow: false, pose: { ...from } };
   planRoute(mover);
   scene.movers.push(mover);
 }
@@ -673,12 +686,7 @@ function advanceRing(dt) {
 function update(dt) {
   scene.time += dt;
   scene.beltTime += dt;
-  const { waitingOnBelt } = scene;
-  if (waitingOnBelt && scene.beltTime > waitingOnBelt.until) scene.waitingOnBelt = null;
-  else if (waitingOnBelt && beltIsClear(game.level.cars[waitingOnBelt.id])) {
-    scene.waitingOnBelt = null;
-    sendCar(waitingOnBelt.id, false);
-  }
+  answerBeltCalls();
   scene.movers = scene.movers.filter((mover) => {
     if (!advanceMover(mover, dt)) return true;
     game.arrive(mover.id);
@@ -726,6 +734,8 @@ function update(dt) {
     scene.settled = true;
     save();
   }
+  // The ring keeps turning when nobody on it can board any more, so the queue button draws attention instead.
+  $('sort').classList.toggle('needed', calm && !scene.finished && !game.hasFreeSlot() && !game.canBoard() && !game.canEnter() && !game.isWon());
   if (calm && !scene.finished && game.isWon()) finishLevel();
 }
 
@@ -906,14 +916,12 @@ $('stage').addEventListener('pointerdown', (event) => {
   if (!scene || scene.finished) return;
   if (event.button > 0) return;
   const [x, y] = [event.clientX / view.zoom, event.clientY / view.zoom];
+  scene.ripples.push({ x, y, age: 0, life: 620 });
+  wake();
   const id = renderer.carAt(game, x, y, scene.beltTime);
   if (id >= 0) tapCar(id);
   else if (renderer.spareSlotAt(game, x, y)) tools['add-slot']();
-  else {
-    if (scene.picking) setPicking(false);
-    scene.ripples.push({ x, y, age: 0, life: 480 });
-    wake();
-  }
+  else if (scene.picking) setPicking(false);
 });
 $('stage').addEventListener('pointermove', (event) => {
   if (event.pointerType !== 'mouse' || !scene || !view) return;

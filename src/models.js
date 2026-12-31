@@ -288,7 +288,8 @@ function tunnel() {
     const f = t * Math.PI;
     return [-power(Math.cos(f), 0.5) * (HALF + out), power(Math.sin(f), 0.55) * (TALL + out)];
   };
-  const mouth = (z) => 2.2 - 8.6 * (Math.max(0, z) / TALL) ** 1.25;
+  // The rim stands upright at its feet and leans back above them.
+  const mouth = (z) => 2.4 - 9.2 * (Math.max(0, z - 3.6) / (TALL - 3.6)) ** 0.92;
   // A patch whose normals are worked out from the points themselves.
   const patch = (rows, columns, at, color, outward) => mesh.grid(rows, columns, (a, b) => {
     const p = at(a, b);
@@ -306,31 +307,50 @@ function tunnel() {
     const [y, z] = arch(t);
     const low = 1 - 0.1 * a;
     const start = mouth(z) - 1;
-    return [start + (-26 - start) * a, y * (0.5 + 0.5 * close) * (1 - 0.05 * a), z * low * close];
+    return [start + (-26 - start) * a, y * (0.66 + 0.34 * close) * (1 - 0.05 * a), z * low * close];
   }, shell, ([x, y, z]) => [x < -22 ? -1 : 0, y / HALF, z / TALL]);
   // The band: a rounded strap that follows the arch.
   patch(26, 14, (t, b) => {
     const f = b * Math.PI * 2;
-    const along = -3.9 + 4.8 * power(Math.cos(f), 0.6);
-    const [y, z] = arch(t, 0.35 + 1.25 * power(Math.sin(f), 0.7));
+    const along = -2.8 + 3.3 * power(Math.cos(f), 0.45);
+    const [y, z] = arch(t, -1.8 + 2.9 * power(Math.sin(f), 0.5));
     return [mouth(z) + along, y, z];
   }, collar, () => [0, 0, 0]);
   const strap = mesh.vertices.length / 10 - 27 * 15;
   for (let i = 0; i <= 26; i++) for (let k = 0; k <= 14; k++) {
     // Turn the strap's normals away from the middle of its own cross-section.
     const at = (strap + i * 15 + k) * 10;
-    const [my, mz] = arch(i / 26, 0.35);
-    const m = [mouth(mz) - 3.9, my, mz];
+    const [my, mz] = arch(i / 26, -1.8);
+    const m = [mouth(mz) - 2.8, my, mz];
     const v = mesh.vertices;
     const way = (v[at] - m[0]) * v[at + 3] + (v[at + 1] - m[1]) * v[at + 4] + (v[at + 2] - m[2]) * v[at + 5];
     if (way < 0) for (const c of [3, 4, 5]) v[at + c] *= -1;
   }
+  // The inside: walls that get darker towards the back, and a plinth under the hood.
+  mesh.grid(5, 24, (a, t) => {
+    const [y, z] = arch(t, -4.2);
+    const shade = 1 - 0.72 * a;
+    return [[mouth(z) - 1 - a * 13, y, z], [0, 0, 1], collar.map((c, i) => (c * shade + dark[i] * a * 0.4) * 0.72), 0];
+  });
   const first = mesh.size;
   for (let i = 0; i <= 20; i++) {
-    const [y, z] = arch(i / 20, -3);
-    mesh.vertex([mouth(z) - 13, y, z], [0, 0, 1], dark, 0);
+    const [y, z] = arch(i / 20, -4.2);
+    mesh.vertex([mouth(z) - 13.8, y, z], [0, 0, 1], dark.map((c) => c * 0.55), 0);
   }
   for (let i = 1; i < 20; i++) mesh.indices.push(first, first + i, first + i + 1);
+  // The plinth follows the hood's outline from one foot round the back to the other.
+  const outline = [];
+  for (let k = 0; k <= 14; k++) {
+    const a = k / 14;
+    outline.push([1.4 + (-26.7 - 1.4) * a, (HALF + 0.9) * (0.66 + 0.34 * (1 - a ** 7) ** (1 / 3.2)) * (1 - 0.05 * a)]);
+  }
+  const round = [...outline.map(([x, y]) => [x, -y]), ...outline.toReversed()];
+  mesh.grid(round.length - 1, 3, (_a, _b, i, k) => {
+    const [x, y] = round[i];
+    const inset = [0, 0, 0.5, 2.4][k];
+    const way = [i > 11 && i < 18 ? -1 : 0, y / HALF];
+    return [[x - way[0] * inset, y - Math.sign(y) * inset, [0, 1.3, 1.8, 1.9][k]], k < 2 ? [way[0], way[1], 0.2] : [way[0] * 0.4, way[1] * 0.4, 0.9], collar, 0];
+  });
   return mesh.done();
 }
 
