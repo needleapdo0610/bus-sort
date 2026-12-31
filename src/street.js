@@ -4,8 +4,19 @@ import { kerb, lookOf, paintLot, paintTiles, shaded, yardEdge } from './backdrop
 import { GROUND } from './gl.js';
 
 export const SIGHTS = ['park', 'town', 'pond', 'blossom', 'market', 'meadow'];
-// Neighbouring stretches never look the same, and ten of them never repeat the ten before.
-export const sightOf = (number) => SIGHTS[(number + Math.floor(number / 6) * 5 + Math.floor(number / 36)) % SIGHTS.length];
+// Every six stretches show all six sights, each time in another order, and the same one never comes twice in a row.
+export function sightOf(number) {
+  const order = (block) => {
+    const left = [...SIGHTS];
+    let seed = block * 7919 + 17;
+    return SIGHTS.map(() => left.splice((seed = (seed * 48271) % 2147483647) % left.length, 1)[0]);
+  };
+  const block = Math.floor(number / SIGHTS.length);
+  const now = order(block);
+  // Only the first two trade places, so the last of a block is always known.
+  if (block && now[0] === order(block - 1).at(-1)) now.splice(0, 2, now[1], now[0]);
+  return now[number % SIGHTS.length];
+}
 
 // Design units. The lawn ends at LAWN, the people stand between it and the road.
 export const LAWN = 372;

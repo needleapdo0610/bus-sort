@@ -266,13 +266,18 @@ function begin(nextGame, people) {
   wake();
 }
 
-// Lays out and paints the next level in a quiet moment, so that the way there never has to wait for it.
-const QUIET = 500;
+// Lays out and paints the next level in a quiet moment, so that the way there never has to wait for it. Somebody who never
+// leaves a quiet moment gets it done after a while all the same.
+const QUIET = 700;
+const LONGEST_WAIT = 9000;
+const STEP_GAP = 160;
 function lookAhead(now = false) {
   const number = game.level.number + 1;
   if (ahead?.number === number || (!now && (world.ride || world.trip || scene.hold))) return;
   const calm = !scene.movers.length && !scene.walkers.length && !scene.leaving.length && scene.time - (scene.touched ?? 0) > QUIET;
-  if (!calm && !game.isWon()) return;
+  if (!game.isWon() && ((!calm && scene.time < LONGEST_WAIT) || scene.time < (scene.nextStep ?? 0))) return;
+  // One step at a time and a few pictures apart, so that no single one is late.
+  scene.nextStep = scene.time + STEP_GAP * store.speed;
   const order = orderNext(number);
   let level = levelCache.get(number);
   // The worker is still busy with it, unless there is none or this level is over.
@@ -286,7 +291,6 @@ function lookAhead(now = false) {
     levelCache.set(number, level);
   }
   if (ahead?.level !== level) {
-    // One step at a time, so that no single picture is late.
     renderer.stage.tidy();
     ahead = { level, number: 0, lot: renderer.prepareLot(level) };
     return;
@@ -1091,7 +1095,7 @@ function placePages() {
   for (const [id, place] of [['home', 'home'], ['levels', 'field']]) {
     const page = $(id);
     const { x, y, veil } = world.away(place);
-    const seen = Math.abs(x) < renderer.width - 1 && Math.abs(y) < renderer.height - 1 && (world.at === place || world.trip);
+    const seen = Math.abs(x) < renderer.width - 1 && Math.abs(y) < renderer.height - 1 && (world.at === place || Boolean(world.trip));
     if (page.hidden === seen) page.hidden = !seen;
     if (!seen) continue;
     const lean = place === 'home' ? world.lean : 0;

@@ -116,7 +116,7 @@ export class World {
 
   // Travels to another place of the world.
   go(place) {
-    if (this.at === place && !this.trip) return;
+    if (this.at === place) return;
     this.prepare(place);
     const from = { ...this.camera };
     // From the open ground the way leads straight up to whatever stands there now.
