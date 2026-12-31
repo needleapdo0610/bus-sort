@@ -2,7 +2,7 @@
 <meta charset="utf-8">
 <title>Screen sizes</title>
 <!-- Shows the game at several screen sizes at once: sizes.html?sizes=390x844,320x568&q=level=30 -->
-<!-- hud=white or hud=black hides the board, to look at the buttons alone. theme=dark, click=#selector (or tap=0.5,0.6 on the board), in the order given, save=<url> and base=<other copy of the game> are optional. -->
+<!-- hud=white or hud=black hides the board, to look at the buttons alone. theme=dark, click=#selector (or tap=0.5,0.6 on the board), in the order given, play=1 plays the level by its solution and stop=<ms> holds the picture that long after it is won, save=<url> and base=<other copy of the game> are optional. -->
 <style>
   body { margin: 0; background: #888; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
   iframe { border: 0; background: #fff; }
@@ -28,6 +28,12 @@
         const style = page.document.createElement('style');
         style.textContent = `canvas { visibility: hidden !important } html, body, body * { background-color: transparent } html, body, #stage { background: ${params.get('hud')} !important }`;
         page.document.head.append(style);
+      }
+      if (params.has('play')) {
+        const { autoplay } = await import('./autoplay.js');
+        await autoplay(page);
+        // Holds the picture this long after the last bus has set off.
+        if (params.has('stop')) setTimeout(() => (page.requestAnimationFrame = () => 0), Number(params.get('stop')));
       }
       for (const [action, value] of params) {
         if (action !== 'click' && action !== 'tap' && action !== 'wait') continue;

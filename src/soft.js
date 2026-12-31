@@ -216,7 +216,7 @@ export class SoftStage {
     ctx.setTransform(ratio * zoom, 0, 0, ratio * zoom, (this.width / 2 - midX * zoom) * ratio, (this.height / 2 - midY * zoom) * ratio);
     for (const { name, x, y, width, height } of this.scenery ?? [{ x: 0, y: 0, width: this.width, height: this.height }]) {
       const ground = name ? this.others[name] : this.backdrop;
-      if (ground) ctx.drawImage(ground, x, y, width, height);
+      if (ground) ctx.drawImage(ground, x - 0.4, y - 0.4, width + 0.8, height + 0.8);
     }
     const seen = this.width / 2 / zoom + HALF * 4;
     for (const { key, x, y, width, height, alpha } of this.laid) {

@@ -230,6 +230,7 @@ export function paintStreet(renderer, name, number, width) {
     ctx.fillStyle = look.kerb;
     ctx.fillRect(0, yardBottom - 4 * u, width, 5 * u);
   } else {
+    kerb(ctx, [{ x: 0, y: yardBottom + 8 * u }, { x: 0, y: height + 20 }], look, u, 8);
     // A rail towards the car park that stands right beside this stretch.
     kerb(ctx, [{ x: width - 1 * u, y: b - r }, { x: width - 1 * u, y: height + 20 }], look, u, 8);
   }

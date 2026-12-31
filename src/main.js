@@ -925,7 +925,7 @@ function setOff() {
   const impatient = Boolean(scene.hold);
   behind = scene;
   behind.hold = null;
-  world.startRide({ old: scene, lot, bus, stars, number, colors: [...new Set(game.colors)] });
+  world.startRide({ old: scene, lot, bus, stars, number });
   if (impatient) world.hurry();
   scene = ahead.scene;
   game = scene.game;
@@ -1078,7 +1078,7 @@ function frame(now) {
     behind.leaving = behind.leaving.filter((car) => !advanceLeaving(car, dt, renderer.split ? renderer.width + 40 * renderer.u : world.way + renderer.width));
     driftAway(behind, dt);
   }
-  world.update(dt * (world.ride ? 1 + 0.25 * (store.speed - 1) : 1), moves);
+  world.update(dt * (world.riding ? 1 + 0.25 * (store.speed - 1) : 1), moves);
   if (playing) lookAhead();
   placePages();
   world.draw(scene);
@@ -1120,7 +1120,7 @@ $('stage').addEventListener('pointerdown', (event) => {
   if (id >= 0) tapCar(id);
   else if (renderer.spareSlotAt(game, x, y)) tools['add-slot']();
   else if (scene.picking) setPicking(false);
-  else if (event.isPrimary !== false && !world.ride && !world.trip && !renderer.bayAt(game, x, y)) scene.hold = { pointer: event.pointerId, x, y, age: 0 };
+  else if (event.isPrimary !== false && !world.riding && !world.trip && !renderer.bayAt(game, x, y)) scene.hold = { pointer: event.pointerId, x, y, age: 0 };
 });
 addEventListener('pointermove', (event) => {
   const hold = scene?.hold;
@@ -1219,6 +1219,8 @@ const open = (number) => {
 };
 if (previewLevel) {
   open(previewLevel);
+  // For tools/autoplay.js, which only ever plays a level opened this way.
+  window.busSort = { game: () => game, renderer, world, view: () => view, beltTime: () => scene.beltTime, beltIsClear };
   world.put('station');
 } else {
   if (!resumeSavedBoard()) open(store.number);

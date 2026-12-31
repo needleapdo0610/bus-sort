@@ -387,7 +387,8 @@ export class Stage {
     if (!this.clear) {
       for (const { name, x, y, width, height } of this.scenery ?? [{ x: 0, y: 0, width: this.width, height: this.height }]) {
         if (name && !this.others[name]) continue;
-        this.layers.back.batch.add(x + width / 2, y + height / 2, width, height, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0);
+        // A hair wider than it is, so that no gap shows between two of them.
+        this.layers.back.batch.add(x + width / 2, y + height / 2, width + 0.8, height + 0.8, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0);
         this.drawLayer('back', name ? this.others[name] : this.backdrop);
       }
     }
@@ -401,7 +402,7 @@ export class Stage {
 
     gl.useProgram(this.shapeProgram);
     gl.uniform4f(this.where.shapeScreen, ...this.view());
-    gl.uniform2f(this.where.span, (-300 / GROUND) * RISE, ((this.height + 700) / GROUND) * RISE);
+    gl.uniform2f(this.where.span, (-300 / GROUND) * RISE, ((this.height * 2 + 900) / GROUND) * RISE);
     gl.uniform3f(this.where.sky, ...sky);
     gl.uniform3f(this.where.shade, ...shade);
     gl.enable(gl.DEPTH_TEST);

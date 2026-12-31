@@ -79,8 +79,8 @@ export class World {
       this.streets.set(number, shown);
     }
     this.number = number;
-    if (this.ride) {
-      this.ride = null;
+    if (this.riding) {
+      this.ride.loose = true;
       this.trip = { from: { ...this.camera }, to: this.spot('station'), t: 0, time: 500, veil: this.calm() };
     }
   }
@@ -126,6 +126,8 @@ export class World {
     this.trip = { from, to: this.spot(place), t: 0, time: this.calm() ? 420 : far, veil: this.calm() };
     if (place === 'station' && this.at === 'home') this.coach = { t: 0 };
     if (place === 'home') this.coach = null;
+    // A ride that is left halfway plays itself out beside the road.
+    if (this.ride) this.ride.loose = true;
     this.at = place;
     this.touch();
   }
@@ -139,14 +141,19 @@ export class World {
     return Boolean(this.trip || this.ride || Math.abs(this.leanTo - this.lean) > 0.5 || (this.at === 'home' && this.awake > 0));
   }
 
+  // Whether the camera is following the last bus.
+  get riding() {
+    return Boolean(this.ride && !this.ride.loose);
+  }
+
   // Whether the stop can be played yet, as far as the camera is concerned.
   get open() {
-    if (this.ride) return this.ride.t >= (this.ride.calm ? CALM_RIDE * 0.8 : OPEN);
+    if (this.riding) return this.ride.t >= (this.ride.calm ? CALM_RIDE * 0.8 : OPEN);
     return this.at === 'station' && (!this.trip || this.trip.t > this.trip.time * 0.7);
   }
 
   // `old` is the scene of the level that was won with its car park `lot`; `bus` drives ahead of the camera.
-  startRide({ old, lot, bus, stars, number, colors }) {
+  startRide({ old, lot, bus, stars, number }) {
     this.prepareStreet(number + 1);
     this.number = number + 1;
     this.trip = null;
@@ -155,12 +162,11 @@ export class World {
     const { dice } = street;
     this.ride = {
       old, lot, bus, stars, number, t: 0, rush: 1, calm: this.calm(), big: number % 10 === 0, from: { x: bus.pose.x - this.way, y: bus.pose.y },
-      colors: colors.length > 2 ? [...new Set([...colors, ...CROWD])] : CROWD,
       flakes: Array.from({ length: number % 10 === 0 ? 170 : 90 }, (_, i) => ({
         x: Math.random(), delay: 200 + Math.random() * 1400, sway: 8 + Math.random() * 18, phase: Math.random() * 6, speed: 0.2 + Math.random() * 0.16, size: 0.75 + Math.random() * 0.7, flip: 0.005 + Math.random() * 0.007, spin: (Math.random() - 0.5) * 0.007,
         tint: ['#ffd23f', '#ffffff', '#4fb4ff', '#ff8a5c', '#ffd23f', '#8fe06a', '#ff86c4'][i % 7], round: i % 3 === 0,
       })),
-      shift: Math.floor(dice[150] * 8),
+      dice,
     };
     this.camera = { ...this.camera, x: this.camera.x - this.way };
     this.coach = null;
@@ -168,7 +174,7 @@ export class World {
 
   // Somebody can't wait: the rest of the way goes by quickly.
   hurry() {
-    if (this.ride) this.ride.rush = RUSH;
+    if (this.riding) this.ride.rush = RUSH;
     if (this.trip) this.trip.rush = 2;
   }
 
@@ -189,10 +195,11 @@ export class World {
       if (passed(ride.calm ? CALM_RIDE * 0.6 : 1380)) on.sign?.();
       if (ride.t >= (ride.calm ? CALM_RIDE : RIDE)) {
         this.ride = null;
-        this.camera = this.spot('station');
+        if (!ride.loose) this.camera = this.spot('station');
         on.arrive?.();
-      } else this.camera = ride.calm ? this.calmCamera(ride) : this.rideCamera(ride.t);
-    } else if (trip) {
+      } else if (!ride.loose) this.camera = ride.calm ? this.calmCamera(ride) : this.rideCamera(ride.t);
+    }
+    if (trip) {
       trip.t += dt * (trip.rush ?? 1);
       const share = clamp(trip.t / trip.time);
       const go = trip.veil ? (share < 0.5 ? 0 : 1) : smooth(smooth(share) * 0.35 + share * 0.65);
@@ -200,7 +207,6 @@ export class World {
       if (share >= 1) {
         this.trip = null;
         this.camera = this.spot(this.at);
-        on.arrive?.();
       }
     }
     if (this.coach?.t > 2600) this.coach = null;
@@ -237,8 +243,13 @@ export class World {
   // Without big movements the picture turns pale for a moment instead.
   veil() {
     if (this.trip?.veil) return 1 - Math.abs(1 - 2 * clamp(this.trip.t / this.trip.time));
-    if (this.ride?.calm) return clamp(1 - Math.abs(this.ride.t - CALM_RIDE * 0.6) / (CALM_RIDE * 0.24));
+    if (this.riding && this.ride.calm) return clamp(1 - Math.abs(this.ride.t - CALM_RIDE * 0.6) / (CALM_RIDE * 0.24));
     return 0;
+  }
+
+  // What belongs to the celebration steps back at its end, for the case that the camera has stopped to look.
+  staying({ loose, t }) {
+    return loose ? 1 - smooth(clamp((t - RIDE + 400) / 350)) : 1;
   }
 
   // Before the first one, on wide screens, the road turns off to the bottom: `x` is counted from the stop on its right.
@@ -321,8 +332,7 @@ export class World {
 
     // The people. During a ride they leap when the bus comes by; otherwise a few of them pass the time.
     const bus = ride && !ride.calm ? this.busAt(ride.t, ride.from) : null;
-    const colors = ride?.colors ?? CROWD;
-    const shift = ride?.shift ?? 0;
+    const shift = Math.floor(dice[150] * 8);
     const awake = ride ? 1 : clamp(this.awake / 1500);
     const step = 45 * u;
     const count = Math.floor((long - 30 * u) / step);
@@ -333,18 +343,18 @@ export class World {
         const x = -long + 26 * u + (i + off) * step + (dice[n] - 0.5) * 9 * u;
         if (x < left - 30 * u || x > right + 30 * u || x > -16 * u) continue;
         // Now and then somebody is missing, so that the line never looks the same twice.
-        if (dice[n + 40] < (ride ? 0.07 : 0.42)) continue;
+        if (dice[n + 40] < 0.12) continue;
         const near = bus === null ? 0 : Math.max(0, 1 - Math.abs(x - bus) / (230 * u));
         const waves = dice[n + 20] > 0.55;
-        this.person(colors[Math.floor(dice[n] * 97 + i * 3 + row + shift) % colors.length], x, y, size * u, dice[n + 60], ride ? { high: 5 + 19 * near } : { high: waves ? 7 : 0, lively: waves ? awake : 0.001 });
+        this.person(CROWD[Math.floor(dice[n] * 97 + i * 3 + row + shift) % CROWD.length], x, y, size * u, dice[n + 60], ride ? { high: 5 + 19 * near } : { high: waves ? 7 : 0, lively: waves ? awake : 0.001 });
       }
     });
-    if (!ride) return;
-    const cx = -long * 0.5;
-    const front = split ? [[-236, 640, 2.2], [236, 640, 2.2]] : [[-238, 700, 2.5], [240, 704, 2.5], [-190, 916, 2.8], [-98, 938, 2.9], [0, 920, 2.7], [98, 940, 2.9], [190, 916, 2.8]];
+    if (!ride || this.staying(ride) <= 0.02) return;
+    const cx = -long * 0.5 - (split ? 40 * u : 0);
+    const front = split ? [[-262, 634, 2.2], [-300, 706, 2.3]] : [[-238, 700, 2.5], [240, 704, 2.5], [-190, 916, 2.8], [-98, 938, 2.9], [0, 920, 2.7], [98, 940, 2.9]];
     front.forEach(([dx, y, size], i) => {
       const x = cx + dx * u;
-      if (x > left - 60 * u && x < right + 60 * u) this.person(colors[(i * 2 + 1 + shift) % colors.length], x, y * u, size * u, dice[70 + i], { high: 6 + 13 * Math.max(0, 1 - Math.abs(x - (bus ?? x)) / (330 * u)) });
+      if (x > left - 60 * u && x < right + 60 * u) this.person(CROWD[(i * 2 + 1 + shift) % CROWD.length], x, y * u, size * u * this.staying(ride), dice[70 + i], { high: 6 + 13 * Math.max(0, 1 - Math.abs(x - (bus ?? x)) / (330 * u)) });
     });
   }
 
@@ -436,12 +446,12 @@ export class World {
   }
 
   // 過關！ in letters that pop up one after the other.
-  title(cx, y, size, age) {
+  title(cx, y, size, age, stay = 1) {
     const { stage, u } = this.renderer;
     LETTERS.forEach((letter, i) => {
       const old = age - i * 85;
       if (old <= 0) return;
-      const born = this.calm() ? 1 : spring(clamp(old / 330));
+      const born = (this.calm() ? 1 : spring(clamp(old / 330))) * stay;
       stage.drawPicture('top', this.letter(i), cx + [-0.79, 0.27, 1.02][i] * size, y - (1 - clamp(old / 330)) * 46 * u + Math.sin((this.time / 1300 + i * 0.16) * Math.PI * 2) * 2.4 * u, { scaleX: (size / 100) * born, turn: (1 - born) * 0.3 * (i - 1) + (i === 2 ? 0.07 : 0) });
     });
   }
@@ -542,10 +552,10 @@ export class World {
   }
 
   drawRide(ride) {
-    const { renderer, long, way, streets } = this;
+    const { renderer, long, way } = this;
     const { stage, u, split, outLane, width, height } = renderer;
-    const { t, bus, stars, number } = ride;
-    const { dice } = streets.get(number + 1);
+    const { t, bus, stars, number, dice } = ride;
+    const stay = this.staying(ride);
     if (ride.calm) {
       const show = clamp(t / 160);
       const cx = -way + (split ? split / 2 : width / 2);
@@ -558,10 +568,10 @@ export class World {
       if (show >= 1) this.title(cx + 4 * u, y + 180 * u, 130 * u, t);
       return;
     }
-    const cx = -long * 0.5;
-    this.title(cx + 4 * u, (split ? 652 : 700) * u, (split ? 118 : 150) * u, t - LETTERS_AT);
-    if (ride.big && t > LETTERS_AT + 300) stage.drawPicture('top', this.ribbon(number), cx, (split ? 726 : 806) * u, { scaleX: u * spring(clamp((t - LETTERS_AT - 300) / 300)) });
-    if (!split) stage.drawPicture('top', this.sign(number + 1), -112 * u, 664 * u, { scaleX: 0.95 * u });
+    const cx = -long * 0.5 - (split ? 62 * u : 0);
+    this.title(cx + 4 * u, (split ? 652 : 700) * u, (split ? 118 : 150) * u, t - LETTERS_AT, stay);
+    if (ride.big && t > LETTERS_AT + 300) stage.drawPicture('top', this.ribbon(number), cx, (split ? 726 : 806) * u, { scaleX: u * stay * spring(clamp((t - LETTERS_AT - 300) / 300)) });
+    if (!split) stage.drawPicture('top', this.sign(number + 1), cx + 205 * u, 902 * u, { scaleX: u * stay });
 
     // The stars lie on the road. The bus picks them up and carries them along.
     const place = (when) => this.onRoad(this.busAt(when, ride.from));

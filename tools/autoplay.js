@@ -1,41 +1,25 @@
-export async function autoplay(number) {
-  const { generateLevel } = await import('../src/generator.js');
-  const { Renderer } = await import('../src/render.js');
-  const { Game } = await import('../src/engine.js');
-  const level = generateLevel(number);
-  const $ = (id) => document.getElementById(id);
-  const mirror = new Renderer(document.createElement('canvas'));
-  const relayout = () => {
-    const setting = (name) => parseFloat(document.documentElement.style.getPropertyValue(name));
-    const zoom = setting('--zoom');
-    const split = setting('--split') / zoom;
-    const underTip = !$('tip').hidden && !split;
-    const top = $('hud').getBoundingClientRect().bottom / zoom + 6;
-    const bottom = $(underTip ? 'tip' : 'tools').getBoundingClientRect().top / zoom - (underTip ? 4 : 0);
-    mirror.layout({ width: innerWidth / zoom, height: document.body.clientHeight / zoom, top, bottom, zoom, split }, level);
-  };
-  relayout();
+// Plays the level that is open in the game by its recorded solution, with real taps: await (await import('./tools/autoplay.js')).autoplay()
+import { STATUS } from '../src/engine.js';
+
+export async function autoplay(page = window, { pace = 350 } = {}) {
+  const { game: at, renderer, world, view, beltIsClear } = page.busSort;
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const game = new Game(level);
-  const tapped = [];
-  for (const id of level.solution) {
-    const { x, y } = mirror.lotPose(level.cars[id]);
-    if (mirror.carAt(game, x, y) !== id) throw new Error(`car ${id} is not the tap target at its own center`);
-    $('stage').dispatchEvent(new PointerEvent('pointerdown', { clientX: x * mirror.zoom, clientY: y * mirror.zoom, bubbles: true }));
-    game.dispatch(id);
-    game.settleTransit();
-    game.boardAll();
-    tapped.push(id);
-    const expected = String(game.waiting());
-    const deadline = performance.now() + 30000;
-    while ($('left').textContent !== expected) {
-      if (performance.now() > deadline) {
-        return { number, failedAfter: tapped, expected, shown: $('left').textContent, toast: $('toast').textContent };
-      }
-      await wait(20);
-    }
+  const game = at();
+  const { number, solution, cars } = game.level;
+  const left = solution.slice();
+  const until = performance.now() + 240000;
+  while (left.length && performance.now() < until) {
     await wait(60);
+    const id = left[0];
+    if (game.status[id] !== STATUS.LOT) left.shift();
+    else if (world.open && game.freeSlots() && !game.canBoard() && !game.status.includes(STATUS.TRANSIT) && (!cars[id].belt || beltIsClear(cars[id]))) {
+      const { x, y } = renderer.carPose(id, page.busSort.beltTime());
+      const { zoom } = view();
+      page.document.getElementById('stage').dispatchEvent(new page.PointerEvent('pointerdown', { clientX: x * zoom, clientY: (y - 1.9 * renderer.scale) * zoom, bubbles: true, isPrimary: true, pointerId: 1 }));
+      page.dispatchEvent(new page.PointerEvent('pointerup', { pointerId: 1 }));
+      await wait(pace);
+    }
   }
-  await wait(3500);
-  return { number, cars: level.cars.length, won: !$('overlay').hidden && $('dialog-title').textContent === '過關！' };
+  while (at() === game && performance.now() < until) await wait(30);
+  return { number, won: at().level.number === number + 1 };
 }
