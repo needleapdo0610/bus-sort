@@ -304,6 +304,10 @@ export class Game {
     return this.departures().length === 0;
   }
 
+  hasParked() {
+    return this.vip >= 0 || this.slots.some((id) => id >= 0);
+  }
+
   addSlot() {
     if (this.slots.length >= MAX_SLOTS) return false;
     this.slots.push(-1);

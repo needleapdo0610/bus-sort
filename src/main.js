@@ -358,16 +358,17 @@ function answerBeltCalls() {
   scene.beltCalls = scene.beltCalls.filter((id) => game.status[id] === STATUS.LOT && !game.isBlocked(id));
   // With every bay taken a bus simply rides on, and tries again on its next time round.
   const next = game.hasFreeSlot() ? scene.beltCalls.find((id) => beltIsClear(game.level.cars[id])) : undefined;
-  if (next !== undefined) sendCar(next, false);
+  if (next !== undefined) sendCar(next, false, true);
 }
 
-function sendCar(id, airlift) {
+// `byItself` is a bus that was called from the belt earlier: whatever the player is busy choosing now stays as it is.
+function sendCar(id, airlift, byItself = false) {
   const from = renderer.carPose(id, scene.beltTime);
   const result = game.dispatch(id, { airlift });
   if (!result.ok) return refuse(id, result.reason);
   if (airlift) store.boosters += 1;
   scene.beltCalls = scene.beltCalls.filter((call) => call !== id);
-  setPicking(false);
+  if (!byItself) setPicking(false);
   scene.hintCar = -1;
   scene.settled = false;
   $('tip').hidden = true;
@@ -735,7 +736,7 @@ function update(dt) {
     save();
   }
   // The ring keeps turning when nobody on it can board any more, so the queue button draws attention instead.
-  $('sort').classList.toggle('needed', calm && !scene.finished && !game.hasFreeSlot() && !game.canBoard() && !game.canEnter() && !game.isWon());
+  $('sort').classList.toggle('needed', calm && !scene.finished && game.isStuck() && game.hasParked());
   if (calm && !scene.finished && game.isWon()) finishLevel();
 }
 
