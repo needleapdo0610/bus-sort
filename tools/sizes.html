@@ -2,7 +2,7 @@
 <meta charset="utf-8">
 <title>Screen sizes</title>
 <!-- Shows the game at several screen sizes at once: sizes.html?sizes=390x844,320x568&q=level=30 -->
-<!-- hud=white or hud=black hides the board, to look at the buttons alone. theme=dark, click=#selector and save=<url> are optional. -->
+<!-- hud=white or hud=black hides the board, to look at the buttons alone. theme=dark, click=#selector (or tap=0.5,0.6 on the board), in the order given, save=<url> and base=<other copy of the game> are optional. -->
 <style>
   body { margin: 0; background: #888; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
   iframe { border: 0; background: #fff; }
@@ -17,7 +17,7 @@
     const frame = document.createElement('iframe');
     frame.width = width;
     frame.height = height;
-    frame.src = '../index.html' + (params.has('q') ? '?' + params.get('q') : '');
+    frame.src = (params.get('base') ?? '../index.html') + (params.has('q') ? '?' + params.get('q') : '');
     document.body.append(frame);
     frame.addEventListener('load', async () => {
       const page = frame.contentWindow;
@@ -29,9 +29,15 @@
         style.textContent = `canvas { visibility: hidden !important } html, body, body * { background-color: transparent } html, body, #stage { background: ${params.get('hud')} !important }`;
         page.document.head.append(style);
       }
-      for (const selector of params.getAll('click')) {
-        await new Promise((resolve) => setTimeout(resolve, 1200));
-        page.document.querySelector(selector)?.click();
+      for (const [action, value] of params) {
+        if (action !== 'click' && action !== 'tap' && action !== 'wait') continue;
+        await new Promise((resolve) => setTimeout(resolve, action === 'wait' ? Number(value) : 1200));
+        if (action === 'click') page.document.querySelector(value)?.click();
+        if (action !== 'tap') continue;
+        const [clientX, clientY] = value.split(',').map((part, axis) => Number(part) * (axis ? height : width));
+        const options = { clientX, clientY, bubbles: true, cancelable: true, isPrimary: true, pointerId: 1 };
+        const board = page.document.querySelector('#stage');
+        for (const type of ['pointerdown', 'pointerup', 'click']) board.dispatchEvent(new page.PointerEvent(type, options));
       }
     });
   }

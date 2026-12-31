@@ -10,7 +10,7 @@ export const TIERS = ['簡單', '普通', '困難', '超難'];
 
 // Set aside for a calmer car park, the way the comfortable version looks: no hidden colors, locks or garages.
 // Empty this list to bring them back.
-export const SET_ASIDE = ['mystery', 'lock', 'garage'];
+export const SET_ASIDE = ['mystery', 'lock', 'garage', 'masks'];
 
 const HALF_WIDTH = 59;
 const LOT_ASPECT = 0.76;
@@ -95,7 +95,7 @@ export function levelSpec(level) {
     tier,
     spotlight,
     messy,
-    cars: messy ? Math.min(64, Math.round(cars * 1.3)) : Math.min(50, Math.max(6, cars)),
+    cars: messy ? Math.round(Math.min(64, cars * 1.3) + 22 * Math.min(1, Math.max(0, (level - 40) / 120))) : Math.min(50, Math.max(6, cars)),
     colors: colorCount(level),
     target: [lerp(0.95, 0.75, progress), lerp(0.8, 0.35, progress), lerp(0.5, 0.15, progress), lerp(0.3, 0.06, progress)][tier],
     belt: feature('belt'),
