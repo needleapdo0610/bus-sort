@@ -1,7 +1,8 @@
 import { BASE_SLOTS, Game, MAX_SLOTS, STATUS, VIP_SLOT, adoptOldBoard, isUntouched } from './engine.js';
 import { TIERS, generateLevel, levelSpec, tierOf } from './generator.js';
-import { kindIn, kindOf, needsGentle } from './schedule.js';
+import { kindIn, kindOf, metAs, needsGentle } from './schedule.js';
 import { LotMotion } from './lotmotion.js';
+import { roadAhead, waysOut } from './lots.js';
 import { CAR_TYPES, carBox, exitCorridor, freeDistance, garageBox, overlaps } from './geometry.js';
 import { shuffleCarColors } from './bots.js';
 import { createRng } from './rng.js';
@@ -184,31 +185,45 @@ function startLevel(number, { restart = false } = {}) {
 
 // The same level once more, on the spot: buses that had left roll back to their places, and the people run to theirs.
 function playAgain() {
+  // A later load has to leave the platform before the first one can come up again.
+  if (scene.motion.layer > 0 && !scene.closing && !calmMotion.matches) {
+    scene.closing = true;
+    setPicking(false);
+    wake();
+    return;
+  }
   const before = scene;
-  const parked = new Map(game.slots.map((id, slot) => [id, { slot, count: game.slots.length }]).concat([[game.vip, { slot: VIP_SLOT, count: game.slots.length }]]).filter(([id]) => id >= 0));
+  // Where every bus outside the car park is at this moment: in its bay, on the way there, or already leaving with everyone aboard.
+  const parked = new Map([...game.slots.entries(), [VIP_SLOT, game.vip]].filter(([, id]) => id >= 0).map(([slot, id]) => [id, renderer.slotPose(slot, game.slots.length)]));
+  for (const { id, pose } of [...before.leaving, ...before.movers]) parked.set(id, { ...pose });
+  const people = before.crowd.people.concat(before.walkers.map(({ x, y, heading, step, stride }) => ({ x, y, dx: 0, dy: 0, heading, step, stride, pop: 1 })));
   const gone = game.level.cars.map((_, id) => game.status[id] !== STATUS.LOT);
   const { level } = game;
   store.boosters = store.bestCombo = 0;
-  begin(new Game(level), before.crowd.people);
+  begin(new Game(level), people);
   if (!calmMotion.matches) {
     scene.returning = 0;
-    scene.entering = (id, pose) => rollBack(id, pose, gone[id], parked.get(id));
+    // What the platform brings up comes from below, not from outside.
+    const lifted = before.motion.sunk === 1;
+    scene.entering = (id, pose) => rollBack(id, pose, gone[id] && !(lifted && level.cars[id].layer !== undefined && !parked.has(id)), parked.get(id));
+    scene.motion.startOver(before.motion);
   }
+  // Belts and the round table go on turning.
+  scene.beltTime = before.beltTime;
   scene.confetti = before.confetti;
   scene.puffs = before.puffs;
   save();
 }
 
 const RETURN_TIME = 520;
-function rollBack(id, pose, gone, bay) {
+function rollBack(id, pose, gone, from) {
   const start = ((id * 37) % 11) * 16;
   const t = Math.min(1, Math.max(0, (scene.returning - start) / RETURN_TIME));
   if (t >= 1 || !gone) return;
-  if (bay) {
+  if (from) {
     // From its bay a bus is lifted back in an arc.
-    const from = renderer.slotPose(bay.slot, bay.count);
     const ease = easeInOut(t);
-    Object.assign(pose, { x: from.x + (pose.x - from.x) * ease, y: from.y + (pose.y - from.y) * ease, z: (pose.z ?? 0) + Math.sin(t * Math.PI) * 90 * renderer.u, heading: turnTo(from.heading, pose.heading, ease), scale: from.scale + (pose.scale - from.scale) * ease });
+    Object.assign(pose, { x: from.x + (pose.x - from.x) * ease, y: from.y + (pose.y - from.y) * ease, z: (from.z ?? 0) + ((pose.z ?? 0) - (from.z ?? 0)) * ease + Math.sin(t * Math.PI) * 90 * renderer.u, heading: turnTo(from.heading, pose.heading, ease), scale: from.scale + (pose.scale - from.scale) * ease });
     return;
   }
   // The others come in from the edge that takes them past nobody: forwards from below and from the sides, backwards if they look down.
@@ -312,7 +327,7 @@ function lookAhead(now = false) {
 }
 
 // As it will be once the present level has been won.
-const orderNext = (number) => ({ number, gentle: needsGentle(number, { ...store.met, [kindIn(game.level)]: true }) });
+const orderNext = (number) => ({ number, gentle: needsGentle(number, { ...store.met, [metAs(kindIn(game.level))]: true }) });
 
 function introduce() {
   const number = game.level.number;
@@ -478,21 +493,26 @@ function closeDialog() {
 }
 
 // What stands in the way of a bus on the conveyor belt at the spot it has reached.
-function beltObstacles(car, x) {
-  const corridor = exitCorridor({ ...car, x });
-  const cars = game.level.cars.flatMap((other, id) => (!other.belt && game.status[id] === STATUS.LOT && overlaps(corridor, carBox(other)) ? [id] : []));
+function obstaclesOf(place) {
+  const corridor = exitCorridor(place);
+  const cars = game.level.cars.flatMap((other, id) => (!other.belt && game.status[id] === STATUS.LOT && !other.carousel && overlaps(corridor, carBox(other)) ? [id] : []));
   return { cars, clear: !cars.length && !game.level.garages.some((garage) => overlaps(corridor, garageBox(garage))) };
 }
 
-function beltIsClear(car, ahead = 0) {
-  const { x, inside } = renderer.beltPlace(car, scene.beltTime + ahead);
-  return !inside && beltObstacles(car, x).clear;
+// Whether a bus that is carried round, or waits for something that moves, can go at this very moment.
+function wayIsClear(id, ago = 0) {
+  const car = game.level.cars[id];
+  const place = renderer.placeOf(id, scene.beltTime - ago);
+  if (!isCarried(car)) return !scene.motion.isInTheWay(id, exitCorridor(car));
+  return !(car.belt && renderer.beltPlace(car, scene.beltTime - ago).inside) && obstaclesOf(place).clear;
 }
+
+const isCarried = (car) => Boolean(car.belt || car.carousel);
 
 function tapCar(id) {
   const car = game.level.cars[id];
   const airlift = scene.picking;
-  if (car.belt && !airlift && !game.isBlocked(id) && (scene.beltCalls.includes(id) || (game.hasFreeSlot() && !beltIsClear(car)))) return callFromBelt(id);
+  if (!airlift && !game.isBlocked(id) && (scene.beltCalls.includes(id) || (game.hasFreeSlot() && !wayIsClear(id)))) return callFromBelt(id);
   sendCar(id, airlift);
 }
 
@@ -503,18 +523,24 @@ function callFromBelt(id) {
   if (waiting >= 0) scene.beltCalls.splice(waiting, 1);
   else {
     scene.beltCalls.push(id);
-    if (!scene.toldBelt) toast('記住了，轉到空的地方會自己開走');
+    if (!scene.toldBelt) toast(isCarried(game.level.cars[id]) ? '記住了，轉到空的地方會自己開走' : '記住了，路一空就會自己開走');
     scene.toldBelt = true;
   }
   sounds.board(waiting >= 0 ? 0 : 0.6);
   wake();
 }
 
-function answerBeltCalls() {
+// A gap can pass between two pictures when they come slowly, so the time since the last one is looked at in small steps.
+const LOOK_STEP = 12;
+
+function answerBeltCalls(dt) {
   if (!scene.beltCalls.length) return;
   scene.beltCalls = scene.beltCalls.filter((id) => game.status[id] === STATUS.LOT && !game.isBlocked(id));
   // With every bay taken a bus simply rides on, and tries again on its next time round.
-  const next = game.hasFreeSlot() ? scene.beltCalls.find((id) => beltIsClear(game.level.cars[id])) : undefined;
+  const next = game.hasFreeSlot() ? scene.beltCalls.find((id) => {
+    for (let ago = 0; ago < Math.max(1, dt); ago += LOOK_STEP) if (wayIsClear(id, ago)) return true;
+    return false;
+  }) : undefined;
   if (next !== undefined) sendCar(next, false, true);
 }
 
@@ -539,7 +565,7 @@ function sendCar(id, airlift, byItself = false) {
 function sendOff(id, slot, airlift, from = renderer.carPose(id, scene.beltTime)) {
   scene.nudges.delete(id);
   scene.bumps = scene.bumps.filter((b) => b.id !== id);
-  const mover = { id, airlift, slot, from: { ...from }, slotCount: 0, travelled: 0, age: 0, smoked: 0, arrow: false, pose: { ...from } };
+  const mover = { id, airlift, slot, from: { ...from, way: scene.motion.wayOut(id) }, slotCount: 0, travelled: 0, age: 0, smoked: 0, arrow: false, pose: { ...from } };
   planRoute(mover);
   scene.movers.push(mover);
 }
@@ -562,17 +588,21 @@ function refuse(id, reason) {
   const here = renderer.placeOf(id, scene.beltTime);
   const others = game.level.cars.flatMap((other, i) => (i !== id && !other.belt && game.status[i] === STATUS.LOT ? [carBox(renderer.placeOf(i))] : []));
   others.push(...game.level.garages.map((g) => garageBox(g)));
-  const gap = reason !== 'blocked' ? 1 : freeDistance(here, others);
+  const gap = reason !== 'blocked' ? 1 : Math.min(freeDistance(here, others), car.round ? roadAhead(car) : Infinity);
   scene.bumps = scene.bumps.filter((b) => b.id !== id);
   const reach = Math.max(3, Math.min(gap, 60) * renderer.scale);
   scene.bumps.push({ id, reach, t: 0 });
   if (reason === 'blocked' && !calmMotion.matches) {
-    const hit = firstBlocker(here, car.belt ? beltObstacles(car, here.x).cars : car.blockers);
-    if (hit >= 0) {
-      const heading = (car.angle * Math.PI) / 180;
+    const shove = (hit, { angle }) => {
+      if (hit < 0) return;
+      const heading = (angle * Math.PI) / 180;
       scene.shoves = scene.shoves.filter((s) => s.id !== hit);
       scene.shoves.push({ id: hit, dx: Math.cos(heading), dy: Math.sin(heading), t: 0, delay: Math.min(420, 180 + reach) / 2 });
-    }
+    };
+    const hit = firstBlocker(here, isCarried(car) ? obstaclesOf(here).cars : car.blockers);
+    // At the flower bed with every way out taken, the bus nearest to the road in each of them stirs.
+    if (hit < 0 && car.round) waysOut().forEach((way, i) => shove(firstBlocker(way, game.level.lot.round.ways[i].filter((other) => other !== id)), way));
+    else shove(hit, here);
   }
   sounds.bump();
   wake();
@@ -671,6 +701,19 @@ function planRoute(mover) {
 const easeInOut = (t) => t * t * (3 - 2 * t);
 const turnTo = (from, to, share) => from + Math.atan2(Math.sin(to - from), Math.cos(to - from)) * share;
 
+// Buses on the same way line up behind each other. Only whoever set off earlier is waited for, so nobody waits in a circle.
+function someoneAhead(mover) {
+  const { x, y, heading, scale } = mover.pose;
+  const [dx, dy] = [Math.cos(heading), Math.sin(heading)];
+  const lengthOf = (one) => CAR_TYPES[game.level.cars[one.id].type].length * one.pose.scale;
+  return scene.movers.some((other) => {
+    if (other === mover || other.airlift || other.age <= mover.age || Math.cos(other.pose.heading - heading) < 0.94) return false;
+    const [ox, oy] = [other.pose.x - x, (other.pose.y - y) / GROUND];
+    const along = ox * dx + oy * dy;
+    return along > 0 && along < (lengthOf(mover) + lengthOf(other)) / 2 + 1.5 * scale && Math.abs(oy * dx - ox * dy) < 5 * scale;
+  });
+}
+
 function advanceMover(mover, dt) {
   const { u } = renderer;
   if (mover.slotCount !== game.slots.length) planRoute(mover);
@@ -694,7 +737,7 @@ function advanceMover(mover, dt) {
   const launch = Math.min(1, 0.45 + (0.55 * mover.age) / LAUNCH_TIME);
   const brake = Math.max(0.3, Math.min(1, (mover.total - mover.travelled) / (BRAKE_DISTANCE * u)) ** 0.6);
   const before = mover.travelled;
-  mover.travelled = Math.min(limit, before + dt * DRIVE_SPEED * u * launch * brake);
+  if (!someoneAhead(mover)) mover.travelled = Math.min(limit, before + dt * DRIVE_SPEED * u * launch * brake);
   const { x, y, heading } = pointOn(mover.path, mover.travelled);
   const progress = mover.travelled / mover.total;
   pose.heading = turnTo(pose.heading, heading, Math.min(1, dt / 26));
@@ -870,11 +913,12 @@ function driftAway(scene, dt) {
 }
 
 function update(dt) {
+  if (scene.closing && scene.motion.lower(dt)) return playAgain();
   scene.time += dt;
   scene.beltTime += dt;
   if (scene.returning !== undefined && (scene.returning += dt) > RETURN_TIME + 200) delete scene.entering;
   scene.motion.update(dt);
-  answerBeltCalls();
+  answerBeltCalls(dt);
   scene.movers = scene.movers.filter((mover) => {
     if (!advanceMover(mover, dt)) return true;
     game.arrive(mover.id);
@@ -918,7 +962,7 @@ function setOff() {
   const stars = starsFor(store.boosters);
   const last = scene.leaving.slice().sort((a, b) => a.t - b.t || a.pose.x - b.pose.x)[0];
   const lot = { level: renderer.level, motion: renderer.motion, u: renderer.u, scale: renderer.scale, originX: renderer.originX, originY: renderer.originY, around: renderer.around, lotArea: renderer.lotArea };
-  store.met[kindIn(game.level)] = true;
+  store.met[metAs(kindIn(game.level))] = true;
   store.number = number + 1;
   store.stars[number] = Math.max(store.stars[number] ?? 0, stars);
   if (number === store.frontier) store.frontier += 1;
@@ -1081,6 +1125,8 @@ function frame(now) {
   if (behind) {
     behind.leaving = behind.leaving.filter((car) => !advanceLeaving(car, dt, renderer.split ? renderer.width + 40 * renderer.u : world.way + renderer.width));
     driftAway(behind, dt);
+    behind.beltTime += dt;
+    behind.motion.update(dt);
   }
   world.update(dt * (world.riding ? 1 + 0.25 * (store.speed - 1) : 1), moves);
   if (playing) lookAhead();
@@ -1117,7 +1163,7 @@ $('stage').addEventListener('pointerdown', (event) => {
   const [x, y] = world.toWorld(event.clientX / view.zoom, event.clientY / view.zoom);
   // On the way a tap means: faster. As soon as a bus of the next stop can be seen, it can be tapped as well.
   world.hurry();
-  if (!world.open) return;
+  if (!world.open || scene.closing) return;
   scene.touched = scene.time;
   scene.ripples.push({ x, y, age: 0, life: 620 });
   const id = renderer.carAt(game, x, y, scene.beltTime);
@@ -1152,7 +1198,7 @@ for (const [id, run] of Object.entries(tools)) {
     unlockAudio();
     // On the way to the next stop there is nothing to use them on yet, and they would cost it a star.
     if (!world.open) return world.hurry();
-    if (!dialogOpen) run();
+    if (!dialogOpen && !scene.closing) run();
   });
 }
 $('menu').addEventListener('click', () => {
@@ -1175,6 +1221,7 @@ for (const [id, toggle] of [['home-sound', toggleSound], ['home-theme', toggleTh
 $('restart').addEventListener('click', () => {
   unlockAudio();
   if (!world.open || dialogOpen) return world.hurry();
+  if (scene.closing) return;
   if (!boardTouched()) return restart();
   openDialog({ title: '重玩這關？', body: '這關會從頭開始', actions: [{ label: '重玩', primary: true, run: restart }, { label: '繼續玩' }] });
 });
@@ -1224,7 +1271,7 @@ const open = (number) => {
 if (previewLevel) {
   open(previewLevel);
   // For tools/autoplay.js, which only ever plays a level opened this way.
-  window.busSort = { game: () => game, renderer, world, view: () => view, beltTime: () => scene.beltTime, beltIsClear };
+  window.busSort = { game: () => game, renderer, world, view: () => view, beltTime: () => scene.beltTime, wayIsClear };
   world.put('station');
 } else {
   if (!resumeSavedBoard()) open(store.number);

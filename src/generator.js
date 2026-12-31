@@ -228,8 +228,17 @@ function placeCars(rng, spec, { areas, belt }, garages, count) {
     const [midX, midY] = area.fill ? [(area.left + area.right) / 2, area.anchor ? area.home : (area.top + area.bottom) / 2] : [0, area.home];
     const seedX = [0, rng.next() * 6 - 3, (rng.next() * 2 - 1) * spanX * 0.7];
     const seeds = area.fill ? Array.from({ length: 40 }, () => [midX + (rng.next() * 2 - 1) * spanX * 0.8, midY + (rng.next() * 2 - 1) * spanY * 0.8]) : [];
+    // A block that leans on something starts right at that edge.
+    const seedAt = (y, h) => (area.anchor ? area.home - (area.anchor * h) / 2 : y);
     const placed = [];
-    for (let i = 0; i < target; i++) {
+    // Vehicles that have a place of their own come first, and the others fill up round them.
+    for (const { x, y, angle, type } of area.first ?? []) {
+      const { hl, hw, ux } = carBox({ x, y, angle, type });
+      const [w, h] = Math.abs(ux) > 0.5 ? [hl, hw] : [hw, hl];
+      taken.push({ left: x - w, right: x + w, top: y - h, bottom: y + h });
+      placed.push({ x: round(x), y: round(y), angle, type });
+    }
+    for (let i = placed.length; i < target; i++) {
       const wanted = pickType(rng, spec.typeWeights);
       let best = null;
       for (const type of area.fill ? [wanted, ...['m', 's', 'l'].filter((other) => other !== wanted)] : [wanted]) {
@@ -252,7 +261,7 @@ function placeCars(rng, spec, { areas, belt }, garages, count) {
         const [w, h] = upright ? [CAR_WIDTH, length] : [length, CAR_WIDTH];
         const start = area.home > 0 ? area.home : area.home < 0 ? area.home - h : -h / 2;
         if (!area.fill) for (const x of seedX) consider(x - w / 2, start, w, h, upright);
-        else if (!placed.length) for (const [x, y] of seeds) consider(x - w / 2, y - h / 2, w, h, upright);
+        else if (!placed.length) for (const [x, y] of seeds) consider(x - w / 2, seedAt(y, h) - h / 2, w, h, upright);
         if (lane !== null && index === 0) {
           consider(lane - CAR_WIDTH / 2 - 1.5 - w, start, w, h, upright);
           consider(lane + CAR_WIDTH / 2 + 1.5, start, w, h, upright);
@@ -479,21 +488,29 @@ function buildKind(spec, rng) {
   const space = [0, 1, 2].reduce((sum, i) => sum + spec.typeWeights[i] * CAR_TYPES['sml'[i]].length, 0) * (CAR_WIDTH + ROW_GAP * 0.7);
   const sizeFor = (cars) => cars * space;
   const plan = OUTLINES[spec.kind] ? planOutline(rng, spec, sizeFor, spec.kind) : KIND_PLANS[spec.kind](rng, spec, sizeFor, spec.option, BELT);
-  const { lot, areas, walls = [], riders = [], streetAhead, deck, lanes } = plan;
+  const { lot, areas, walls = [], riders = [], streetAhead, roadAhead, exits = [], deck, lanes } = plan;
   // One list of ways out for every belt or table that carries buses round.
   const columns = !plan.columns ? [] : lot.belts ? plan.columns : [plan.columns];
   const plainSpec = { ...spec, level: spec.level };
   const items = [];
-  const plainCount = spec.cars - riders.length - (plan.count ?? 0) - (deck ? lot.layers * plan.each : 0);
+  const plainCount = spec.cars - riders.length - (plan.count ?? 0) - (plan.loads ?? []).reduce((sum, load) => sum + load, 0);
   if (areas.length) items.push(...placeCars(rng, plainSpec, { areas, belt: null }, [], plainCount).map((car) => ({ car })));
-  const layers = deck ? Array.from({ length: lot.layers }, (_, layer) => placeCars(rng, spec, { areas: [deck], belt: null }, [], plan.each).map((car) => ({ car: { ...car, layer } }))) : [];
+  const layers = deck ? plan.loads.map((load, layer) => placeCars(rng, spec, { areas: [deck], belt: null }, [], load).map((car) => ({ car: { ...car, layer } }))) : [];
   if (lanes) for (let i = 0; i < spec.cars; i++) lanes[i % lanes.length].push(pickType(rng, spec.typeWeights));
-  const train = Array.from({ length: plan.count ?? 0 }, () => pickType(rng, spec.typeWeights));
+  const train = [];
+  for (let i = 0, room = plan.room; i < (plan.count ?? 0); i++) {
+    const type = pickType(rng, spec.typeWeights);
+    if ((room -= CAR_TYPES[type].length + lot.gap) < 0) break;
+    train.push(type);
+  }
 
   const headingsOf = (car) => [car, { ...car, angle: (car.angle + 180) % 360 }].flatMap((pose) => {
     const street = streetAhead?.(pose);
     const corridor = street ? exitCorridor(pose, street.distance) : exitCorridor(pose);
-    if (pose.layer === undefined && walls.some((wall) => overlaps(corridor, wall))) return [];
+    if (pose.layer === undefined && walls.some((wall) => overlaps(corridor, wall))) {
+      const far = roadAhead?.(pose);
+      return far ? [{ pose: { ...pose, round: true }, corridor: exitCorridor(pose, far) }] : [];
+    }
     return [{ pose: street ? { ...pose, street: { along: street.along, at: street.at } } : pose, corridor }];
   });
   const prepare = (item) => Object.assign(item, { bounds: carBox(item.car), headings: headingsOf(item.car) });
@@ -503,14 +520,16 @@ function buildKind(spec, rng) {
   const order = [];
   const gone = [];
   let trainGone = 0;
+  let round = 0;
   const ahead = (boxes, corridor, skip) => boxes.filter((o) => o !== skip && overlaps(corridor, o.bounds)).length;
   for (;;) {
     if (deck && layer + 1 < layers.length && !standing.some((o) => o.car.layer === layer)) standing.push(...layers[++layer].map(prepare));
     const trainNow = train.length > trainGone ? trainBoxes(lot, train.slice(trainGone)) : [];
     const open = [];
     for (const item of standing) {
-      const clear = item.headings.filter(({ corridor }) => !ahead(standing, corridor, item) && !trainNow.some((b) => overlaps(corridor, b)));
-      if (clear.length) open.push({ item, clear });
+      const clear = item.headings.filter(({ pose, corridor }) => !ahead(standing, corridor, item) && !trainNow.some((b) => overlaps(corridor, b)) && (!pose.round || exits.some((exit) => !ahead(standing, exit, item))));
+      // Loads of a platform are easy to get at, so that it soon goes down for the next one.
+      if (clear.length) open.push(...Array(item.car.layer === undefined ? 1 : 5).fill({ item, clear }));
     }
     columns.forEach((ways, line) => {
       const here = waiting.filter((rider) => (rider.line ?? 0) === line);
@@ -532,7 +551,10 @@ function buildKind(spec, rng) {
       order.push({ ...rider, type: rng.pick(rider.belt ? ['m', 'm', 'l'] : ['m', 'm', 's']) });
     } else if (item) {
       const weight = ({ corridor }) => gone.filter((b) => overlaps(corridor, b)).length;
-      const heading = clear.length === 2 && weight(clear[1]) > weight(clear[0]) ? clear[1] : clear[0];
+      // Up to a third of them go round the flower bed, if there is one.
+      const inwards = round < spec.cars * 0.34 ? clear.find(({ pose }) => pose.round) : undefined;
+      const heading = inwards ?? (clear.length === 2 && weight(clear[1]) > weight(clear[0]) ? clear[1] : clear[0]);
+      if (heading.pose.round) round++;
       order.push(heading.pose);
       gone.push(item.bounds);
       standing = standing.filter((o) => o !== item);
@@ -541,12 +563,12 @@ function buildKind(spec, rng) {
     } else order.push({ type: train[trainGone++], train: true });
   }
   if (order.length < spec.cars * 0.8) return null;
-  blockKind(order, lot, columns, streetAhead, train);
+  blockKind(order, lot, columns, streetAhead, train, { roadAhead, exits });
   return { number: spec.level, tier: spec.tier, ...(spec.gentle && { gentle: true }), cars: order, lot, garages: [] };
 }
 
 // Who stands in whose way in a special car park.
-function blockKind(cars, lot, columns, streetAhead, train) {
+function blockKind(cars, lot, columns, streetAhead, train, { roadAhead, exits }) {
   const bounds = cars.map((car) => (car.train || car.belt || car.carousel || car.lane !== undefined ? null : carBox(car)));
   const inTheWay = (corridor, id) => cars.flatMap((other, i) => (
     bounds[i] && i !== id && (id === undefined || other.layer === undefined || other.layer === cars[id].layer) && overlaps(corridor, bounds[i]) ? [i] : []));
@@ -554,6 +576,7 @@ function blockKind(cars, lot, columns, streetAhead, train) {
     const sets = ways.map((column) => inTheWay(column)).sort((a, b) => a.length - b.length);
     (lot.belts?.[line] ?? lot).columns = sets.filter((set, i) => !sets.slice(0, i).some((other) => other.every((id) => set.includes(id))));
   });
+  if (exits.length) lot.round.ways = exits.map((exit) => inTheWay(exit));
   const bodies = train.map((_, k) => trainBoxes(lot, train.slice(k)));
   if (train.length) {
     const poses = trainPoses(lot, train);
@@ -577,7 +600,7 @@ function blockKind(cars, lot, columns, streetAhead, train) {
     if (car.carousel || car.belt) return (car.blockers = (lot.belts?.[car.line] ?? lot).columns[0].slice());
     if (car.train) return (car.blockers = cars.flatMap((other, i) => (other.train && other.place < car.place ? [i] : [])));
     const street = streetAhead?.(car);
-    const corridor = exitCorridor(car, street?.distance);
+    const corridor = exitCorridor(car, car.round ? roadAhead(car) : street?.distance);
     car.blockers = inTheWay(corridor, id);
     // The length the line of buses may still have when this one can pass behind its end.
     const free = bodies.findIndex((boxes) => !boxes.some((b) => overlaps(corridor, b)));

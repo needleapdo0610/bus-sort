@@ -2,17 +2,17 @@
 import { STATUS } from '../src/engine.js';
 
 export async function autoplay(page = window, { pace = 350 } = {}) {
-  const { game: at, renderer, world, view, beltIsClear } = page.busSort;
+  const { game: at, renderer, world, view, wayIsClear } = page.busSort;
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const game = at();
-  const { number, solution, cars } = game.level;
+  const { number, solution } = game.level;
   const left = solution.slice();
   const until = performance.now() + 240000;
   while (left.length && performance.now() < until) {
     await wait(60);
     const id = left[0];
     if (game.status[id] !== STATUS.LOT) left.shift();
-    else if (world.open && game.freeSlots() && !game.canBoard() && !game.status.includes(STATUS.TRANSIT) && (!cars[id].belt || beltIsClear(cars[id]))) {
+    else if (world.open && game.freeSlots() && !game.canBoard() && !game.status.includes(STATUS.TRANSIT) && wayIsClear(id)) {
       const { x, y } = renderer.carPose(id, page.busSort.beltTime());
       const { zoom } = view();
       page.document.getElementById('stage').dispatchEvent(new page.PointerEvent('pointerdown', { clientX: x * zoom, clientY: (y - 1.9 * renderer.scale) * zoom, bubbles: true, isPrimary: true, pointerId: 1 }));

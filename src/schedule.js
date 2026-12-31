@@ -5,7 +5,7 @@ import { createRng, mixSeed } from './rng.js';
 export const FIRST_SEEN = { outline: 6, belt: 8, streets: 12, garden: 16, lanes: 19, carousel: 27, train: 34, belts: 41, lift: 49 };
 // Kinds that are planned for but not in the game yet. Their levels borrow another kind until then, so that nothing else
 // moves when they come.
-export const COMING = ['carousel', 'train', 'belts', 'lift'];
+export const COMING = [];
 // The calm levels go through these one after the other.
 export const PICTURES = ['heart', 'star', 'tree', 'cat', 'fish', 'clover', 'house', 'bear', 'crown', 'diamond', 'mushroom', 'butterfly'];
 
@@ -44,12 +44,15 @@ export const pictureOf = (level) => {
 };
 
 // The kind of a level that has been laid out already.
-export const kindIn = ({ lot, belt }) => (lot ? (lot.kind === 'outline' && lot.lines[1] ? 'garden' : lot.kind) : belt ? 'belt' : 'block');
+export const kindIn = ({ lot, belt }) => (lot ? (lot.round ? 'garden' : lot.kind === 'outline' && lot.lines[1] ? 'ring' : lot.kind) : belt ? 'belt' : 'block');
+
+// Under which name a kind is remembered once it has been won. The garden first came without its road, as 'garden'.
+export const metAs = (kind) => (kind === 'garden' ? 'round' : kind);
 
 // Whoever is already past the level that introduces a kind meets it in an easy version once.
 export const needsGentle = (level, met) => {
   const kind = kindOf(level);
-  return ![...'block belt outline'.split(' ')].includes(kind) && level > FIRST_SEEN[kind] && !met[kind];
+  return ![...'block belt outline'.split(' ')].includes(kind) && level > FIRST_SEEN[kind] && !met[metAs(kind)];
 };
 
 export const isFirst = (level) => level !== FIRST_SEEN.belt && level !== FIRST_SEEN.outline && Object.entries(FIRST_SEEN).some(([kind, first]) => first === level && kindOf(level) === kind);
