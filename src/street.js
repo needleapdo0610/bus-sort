@@ -1,6 +1,6 @@
 // The stretch of road between two stops, painted once: the road goes on where the yard of the last stop ends. What stands
 // beside it changes from one stretch to the next.
-import { kerb, lookOf, paintLot, paintTiles, shaded, yardEdge } from './backdrop.js';
+import { inStrips, kerb, lookOf, paintLot, paintTiles, shaded, yardEdge } from './backdrop.js';
 import { GROUND } from './gl.js';
 
 export const SIGHTS = ['park', 'town', 'pond', 'blossom', 'market', 'meadow'];
@@ -167,86 +167,89 @@ export function paintStreet(renderer, name, number, width) {
   let seed = number * 7919 + 13;
   const seeds = Array.from({ length: 80 }, () => ((seed = (seed * 48271) % 2147483647) / 2147483647));
   const ratio = Math.min(2, renderer.ratio * 1.1, 4000 / width, 4000 / height);
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(width * ratio);
-  canvas.height = Math.round(height * ratio);
-  const ctx = canvas.getContext('2d');
-  ctx.scale(canvas.width / width, canvas.height / height);
-  paintTiles(ctx, 0, width, split ? height : yardBottom, u, look);
+  const [across, down] = [Math.round(width * ratio), Math.round(height * ratio)];
 
   // Where the yard's upper edge leaves the screen of the stop before.
   const ends = yardEdge({ left: split, right: renderer.width, cx: ring.cx, u, yardTop }).slice(-2);
   const share = Math.max(0, Math.min(1, (renderer.width - ends[0].x) / (ends[1].x - ends[0].x)));
   const top = ends[0].y + (ends[1].y - ends[0].y) * share;
-  if (split) paintLot(ctx, 0, yardBottom, width, height - yardBottom, look);
-  const fill = shaded(ctx, 0, yardTop, 0, yardBottom, look.yard);
-  const turn = width + BEND.x * u;
-  const mid = (top + yardBottom) / 2;
-  const half = (yardBottom - top) / 2;
-  if (split) {
-    // Along, then round to the right hand side and out of the picture at the bottom.
-    const r = BEND.radius * u;
-    const path = () => {
-      ctx.beginPath();
-      ctx.moveTo(-20, mid);
-      ctx.lineTo(turn - r, mid);
-      ctx.quadraticCurveTo(turn, mid, turn, mid + r * GROUND);
-      ctx.lineTo(turn, height + 20);
-    };
-    ctx.lineJoin = 'round';
-    for (const [style, wide, dy] of [[look.shadow, half * 2 + 13 * u, 4 * u], [look.kerbSide, half * 2 + 12 * u, 1.4 * u], [look.kerb, half * 2 + 11 * u, -0.8 * u], [fill, half * 2, 0]]) {
-      ctx.save();
-      ctx.translate(0, dy);
-      path();
-      ctx.strokeStyle = style;
-      ctx.lineWidth = wide;
-      ctx.stroke();
-      ctx.restore();
+  const rest = inStrips(stage, stage.openBackdrop(name, across, down), across, down, (ctx) => {
+    ctx.scale(across / width, down / height);
+    paintAll(ctx);
+  });
+  return { number, sight, seeds, top, rest };
+
+  function paintAll(ctx) {
+    paintTiles(ctx, 0, width, split ? height : yardBottom, u, look);
+
+    if (split) paintLot(ctx, 0, yardBottom, width, height - yardBottom, look);
+    const fill = shaded(ctx, 0, yardTop, 0, yardBottom, look.yard);
+    const turn = width + BEND.x * u;
+    const mid = (top + yardBottom) / 2;
+    const half = (yardBottom - top) / 2;
+    if (split) {
+      // Along, then round to the right hand side and out of the picture at the bottom.
+      const r = BEND.radius * u;
+      const path = () => {
+        ctx.beginPath();
+        ctx.moveTo(-20, mid);
+        ctx.lineTo(turn - r, mid);
+        ctx.quadraticCurveTo(turn, mid, turn, mid + r * GROUND);
+        ctx.lineTo(turn, height + 20);
+      };
+      ctx.lineJoin = 'round';
+      for (const [style, wide, dy] of [[look.shadow, half * 2 + 13 * u, 4 * u], [look.kerbSide, half * 2 + 12 * u, 1.4 * u], [look.kerb, half * 2 + 11 * u, -0.8 * u], [fill, half * 2, 0]]) {
+        ctx.save();
+        ctx.translate(0, dy);
+        path();
+        ctx.strokeStyle = style;
+        ctx.lineWidth = wide;
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else {
+      ctx.fillStyle = fill;
+      ctx.fillRect(0, top, width, yardBottom - top);
+      kerb(ctx, [{ x: -20, y: top - 6 * u }, { x: 0, y: top }, { x: 24 * u, y: top + 3 * u }, { x: width - 24 * u, y: top + 3 * u }, { x: width, y: top }, { x: width + 20, y: top - 6 * u }], look, u, 7);
     }
-  } else {
-    ctx.fillStyle = fill;
-    ctx.fillRect(0, top, width, yardBottom - top);
-    kerb(ctx, [{ x: -20, y: top - 6 * u }, { x: 0, y: top }, { x: 24 * u, y: top + 3 * u }, { x: width - 24 * u, y: top + 3 * u }, { x: width, y: top }, { x: width + 20, y: top - 6 * u }], look, u, 7);
-  }
-  ctx.fillStyle = theme === 'dark' ? 'rgba(255,255,255,.22)' : 'rgba(255,255,255,.6)';
-  for (let x = 34 * u; x < (split ? turn - 70 * u : width - 40 * u); x += 61 * u) {
+    ctx.fillStyle = theme === 'dark' ? 'rgba(255,255,255,.22)' : 'rgba(255,255,255,.6)';
+    for (let x = 34 * u; x < (split ? turn - 70 * u : width - 40 * u); x += 61 * u) {
+      ctx.beginPath();
+      ctx.roundRect(x, outLane + 34 * u, 34 * u, 5 * u, 2.5 * u);
+      ctx.fill();
+    }
+
+    // The green (or, at the market, the square) behind the people.
+    const [b, r] = [LAWN * u, CORNER * u];
     ctx.beginPath();
-    ctx.roundRect(x, outLane + 34 * u, 34 * u, 5 * u, 2.5 * u);
+    ctx.roundRect(-1, -60 * u, width + 2, b + 60 * u, r);
+    ctx.fillStyle = shaded(ctx, 0, 0, 0, b, (GREENS[theme] ?? GREENS.light)[sight]);
     ctx.fill();
-  }
+    ctx.save();
+    ctx.clip();
+    paintSight(ctx, sight, width, u, seeds);
+    if (theme === 'dark' && ['town', 'pond', 'market', 'meadow', 'blossom'].includes(sight)) {
+      ctx.fillStyle = 'rgba(16,22,52,.5)';
+      ctx.fillRect(0, 0, width, b);
+    }
+    ctx.restore();
+    const corner = (cx, from) => [0, 1, 2, 3, 4, 5].map((i) => { const a = from + (i / 5) * (Math.PI / 2); return { x: cx + Math.cos(a) * r, y: b - r + Math.sin(a) * r }; });
+    kerb(ctx, [{ x: 0, y: -60 * u }, ...corner(r, Math.PI / 2).reverse(), ...corner(width - r, 0).reverse(), { x: width, y: -60 * u }], look, u, 8);
 
-  // The green (or, at the market, the square) behind the people.
-  const [b, r] = [LAWN * u, CORNER * u];
-  ctx.beginPath();
-  ctx.roundRect(-1, -60 * u, width + 2, b + 60 * u, r);
-  ctx.fillStyle = shaded(ctx, 0, 0, 0, b, (GREENS[theme] ?? GREENS.light)[sight]);
-  ctx.fill();
-  ctx.save();
-  ctx.clip();
-  paintSight(ctx, sight, width, u, seeds);
-  if (theme === 'dark' && ['town', 'pond', 'market', 'meadow', 'blossom'].includes(sight)) {
-    ctx.fillStyle = 'rgba(16,22,52,.5)';
-    ctx.fillRect(0, 0, width, b);
+    if (!split) {
+      paintLot(ctx, 0, yardBottom, width, height - yardBottom, look);
+      ctx.fillStyle = look.shadow;
+      ctx.fillRect(0, yardBottom + 2 * u, width, 5 * u);
+      ctx.fillStyle = look.kerbSide;
+      ctx.fillRect(0, yardBottom - 3 * u, width, 6 * u);
+      ctx.fillStyle = look.kerb;
+      ctx.fillRect(0, yardBottom - 4 * u, width, 5 * u);
+    } else {
+      kerb(ctx, [{ x: 0, y: yardBottom + 8 * u }, { x: 0, y: height + 20 }], look, u, 8);
+      // A rail towards the car park that stands right beside this stretch.
+      kerb(ctx, [{ x: width - 1 * u, y: b - r }, { x: width - 1 * u, y: height + 20 }], look, u, 8);
+    }
   }
-  ctx.restore();
-  const corner = (cx, from) => [0, 1, 2, 3, 4, 5].map((i) => { const a = from + (i / 5) * (Math.PI / 2); return { x: cx + Math.cos(a) * r, y: b - r + Math.sin(a) * r }; });
-  kerb(ctx, [{ x: 0, y: -60 * u }, ...corner(r, Math.PI / 2).reverse(), ...corner(width - r, 0).reverse(), { x: width, y: -60 * u }], look, u, 8);
-
-  if (!split) {
-    paintLot(ctx, 0, yardBottom, width, height - yardBottom, look);
-    ctx.fillStyle = look.shadow;
-    ctx.fillRect(0, yardBottom + 2 * u, width, 5 * u);
-    ctx.fillStyle = look.kerbSide;
-    ctx.fillRect(0, yardBottom - 3 * u, width, 6 * u);
-    ctx.fillStyle = look.kerb;
-    ctx.fillRect(0, yardBottom - 4 * u, width, 5 * u);
-  } else {
-    kerb(ctx, [{ x: 0, y: yardBottom + 8 * u }, { x: 0, y: height + 20 }], look, u, 8);
-    // A rail towards the car park that stands right beside this stretch.
-    kerb(ctx, [{ x: width - 1 * u, y: b - r }, { x: width - 1 * u, y: height + 20 }], look, u, 8);
-  }
-  stage.setBackdrop(canvas, name);
-  return { number, sight, seeds, top };
 }
 
 // Open ground below every stop: the place where the levels can be chosen. Pale bays are marked on it.

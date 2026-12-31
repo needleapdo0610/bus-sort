@@ -205,32 +205,36 @@ export function drawLot(view, { turn = 0, sunk = 0, coming = [] } = {}) {
   const tint = PADS[theme] ?? PADS.light;
   const { x, y } = view.lotPose({ x: 0, y: 0, angle: 0 });
   if (lot.kind === 'carousel') {
-    const size = (lot.radius * 2 + 3) * scale;
-    view.shadow(x, y + 3 * scale, size * 1.12, size * 1.12, 0, 0.5);
-    const rim = stage.picture(`table-rim|${lot.seats}|${scale.toFixed(2)}`, size, size, (ctx) => {
-      for (const [color, r] of [['#fff', lot.radius + 1.2], [tint.plateEdge, lot.radius + 0.3]]) { ctx.beginPath(); ctx.arc(0, 0, r * scale, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill(); }
-    });
-    stage.drawPicture('ground', rim, x, y + 1.4 * scale, { flat: true });
-    stage.drawPicture('ground', rim, x, y, { flat: true });
-    const top = stage.picture(`table|${lot.seats}|${scale.toFixed(2)}`, size, size, (ctx) => {
-      const r = (lot.radius - 1) * scale;
+    // Painted in one size for every level and drawn a little smaller or larger.
+    const own = 5.4 * view.u;
+    const size = (lot.radius * 2 + 3) * own;
+    const grow = scale / own;
+    const fine = Math.min(view.ratio, 900 / size);
+    view.shadow(x, y + 3 * scale, size * grow * 1.12, size * grow * 1.12, 0, 0.5);
+    const rim = stage.picture(`table-rim|${lot.seats}|${lot.radius}`, size, size, (ctx) => {
+      for (const [color, r] of [['#fff', lot.radius + 1.2], [tint.plateEdge, lot.radius + 0.3]]) { ctx.beginPath(); ctx.arc(0, 0, r * own, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill(); }
+    }, fine * 0.6);
+    stage.drawPicture('ground', rim, x, y + 1.4 * scale, { scaleX: grow, flat: true });
+    stage.drawPicture('ground', rim, x, y, { scaleX: grow, flat: true });
+    const top = stage.picture(`table|${lot.seats}|${lot.radius}`, size, size, (ctx) => {
+      const r = (lot.radius - 1) * own;
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, Math.PI * 2);
       plate(ctx, size, tint, r);
       // One bay for every bus, so that the turning shows.
       ctx.strokeStyle = tint.plateEdge;
       ctx.globalAlpha = 0.45;
-      ctx.lineWidth = 0.6 * scale;
+      ctx.lineWidth = 0.6 * own;
       for (let i = 0; i < lot.seats; i++) {
         const a = ((i + 0.5) / lot.seats) * Math.PI * 2;
         ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * 9 * scale, Math.sin(a) * 9 * scale);
-        ctx.lineTo(Math.cos(a) * (lot.radius - 2) * scale, Math.sin(a) * (lot.radius - 2) * scale);
+        ctx.moveTo(Math.cos(a) * 9 * own, Math.sin(a) * 9 * own);
+        ctx.lineTo(Math.cos(a) * (lot.radius - 2) * own, Math.sin(a) * (lot.radius - 2) * own);
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
-    });
-    stage.drawPicture('ground', top, x, y, { turn: (turn * Math.PI) / 180, flat: true });
+    }, fine);
+    stage.drawPicture('ground', top, x, y, { scaleX: grow, turn: (turn * Math.PI) / 180, flat: true });
     stage.drawShape('hub', x, y, 0, (turn * Math.PI) / 180, scale, scale, scale, [1, 1, 1]);
   }
   if (lot.kind === 'outline' && lot.lines[1]) {

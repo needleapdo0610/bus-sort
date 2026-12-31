@@ -38,8 +38,27 @@ export class SoftStage {
     else this.backdrop = canvas;
   }
 
-  setSheet(key, canvas) {
+  openBackdrop(name, width, height) {
+    return (this.others[name] = this.makeRoom(width, height));
+  }
+
+  openSheet(key, width, height) {
+    const canvas = this.makeRoom(width, height);
     this.sheets.set(key, canvas);
+    return canvas;
+  }
+
+  makeRoom(width, height) {
+    return Object.assign(document.createElement('canvas'), { width, height });
+  }
+
+  strip(whole, canvas, y) {
+    whole.getContext('2d').drawImage(canvas, 0, y);
+  }
+
+  sparingly(_, draw) {
+    draw();
+    return true;
   }
 
   dropSheet(key) {
@@ -54,9 +73,9 @@ export class SoftStage {
     if (this.pictures.size > 400) this.pictures.clear();
   }
 
-  picture(key, width, height, paint, detail = this.ratio) {
-    let entry = this.pictures.get(key);
-    if (entry) return entry;
+  picture(key, width, height, paint, detail = this.ratio, place = null) {
+    let entry = this.pictures.get(place ?? key);
+    if (entry && (!place || entry.key === key)) return entry;
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.ceil(width * detail));
     canvas.height = Math.max(1, Math.ceil(height * detail));
@@ -64,7 +83,7 @@ export class SoftStage {
     ctx.scale(canvas.width / width, canvas.height / height);
     ctx.translate(width / 2, height / 2);
     paint(ctx);
-    this.pictures.set(key, (entry = { canvas, width, height }));
+    this.pictures.set(place ?? key, (entry = { canvas, width, height, key }));
     return entry;
   }
 
@@ -236,5 +255,6 @@ export class SoftStage {
     ctx.globalAlpha = 1;
     layers.solid.length = 0;
     this.stampPictures(layers.top);
+    this.tidy();
   }
 }

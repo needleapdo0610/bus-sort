@@ -1,5 +1,5 @@
-import { PALETTE, paintBadge, paintCount, paintNoted, paintPlus, paintQuestion, paintSeats, paintVip, rgbOf } from './art.js';
-import { paintBackdrop } from './backdrop.js';
+import { PALETTE, paintBadge, paintCount, paintNoted, paintPlus, paintQuestion, paintSeatDigit, paintTag, paintVip, rgbOf, seatDigitWidth } from './art.js';
+import { inStrips, paintBackdrop, takeSteps } from './backdrop.js';
 import { ENTRY_ROW, beltOf, LANES, LEFT_ENTRY_ROW, RING_ROWS, STATUS, VIP_SLOT } from './engine.js';
 import { BELT, lotBounds } from './generator.js';
 import { CAR_TYPES, OLD_CAR_SIZES } from './geometry.js';
@@ -142,10 +142,11 @@ export class Renderer {
   }
 
   // Gets the next car park ready ahead of time: its places and its painted ground. Draw it with `drawCarPark` and, once it
-  // is the one being played, call `layout` with its level, which finds everything done.
-  prepareLot(level) {
+  // is the one being played, call `layout` with its level, which finds everything done. Given a list `later`, the painting is
+  // left on it in small steps.
+  prepareLot(level, later) {
     const lot = this.arrangeLot(level);
-    this.paintSheet(lot);
+    this.paintSheet(lot, later);
     return lot;
   }
 
@@ -155,23 +156,23 @@ export class Renderer {
   }
 
   // The painted ground of a car park, on a sheet of its own that can be moved about. The two newest are kept.
-  paintSheet(lot) {
+  paintSheet(lot, later) {
     const { width, height, split, u, ratio, theme, yardBottom, stage } = this;
     this.sheets ??= new Map();
     const { level } = lot;
-    if (!level.lot || this.sheets.has(level)) return;
+    if (!level.lot) return;
+    if (this.sheets.has(level)) return takeSteps(this.sheets.get(level).rest, later);
     // It reaches past the sides of the screen, where streets fade out, so that no cut edge shows while it moves.
     const [over, top] = split ? [0, 0] : [70 * u, yardBottom + 5 * u];
     const left = -over;
     const [w, h] = [(split ? split - 4 * u : width) + over * 2, height - top];
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(w * ratio);
-    canvas.height = Math.round(h * ratio);
-    const ctx = canvas.getContext('2d');
-    ctx.scale(canvas.width / w, canvas.height / h);
-    ctx.translate(-left, -top);
-    paintLot(ctx, { ...lot, split, theme, yardBottom });
-    if (over) {
+    const [across, down] = [Math.round(w * ratio), Math.round(h * ratio)];
+    const key = `lot${(this.sheetCount = (this.sheetCount ?? 0) + 1)}`;
+    const rest = inStrips(stage, stage.openSheet(key, across, down), across, down, (ctx) => {
+      ctx.scale(across / w, down / h);
+      ctx.translate(-left, -top);
+      paintLot(ctx, { ...lot, split, theme, yardBottom });
+      if (!over) return;
       ctx.globalCompositeOperation = 'destination-out';
       for (const [edge, end] of [[0, left], [width, width + over]]) {
         const fade = ctx.createLinearGradient(edge, 0, end, 0);
@@ -180,10 +181,9 @@ export class Renderer {
         ctx.fillStyle = fade;
         ctx.fillRect(Math.min(edge, end), top, over, h);
       }
-    }
-    const key = `lot${(this.sheetCount = (this.sheetCount ?? 0) + 1)}`;
-    stage.setSheet(key, canvas);
-    this.sheets.set(level, { key, x: left, y: top, w, h });
+    });
+    this.sheets.set(level, { key, x: left, y: top, w, h, rest });
+    takeSteps(rest, later);
     while (this.sheets.size > 2) {
       const [oldest, { key: gone }] = this.sheets.entries().next().value;
       stage.dropSheet(gone);
@@ -440,7 +440,6 @@ export class Renderer {
     // The square, the road and the yard are the same on every level, so they are painted once for a screen.
     const look = [width, height, ratio, u, split, theme].join();
     if (look === this.painted) {
-      stage.tidy();
       this.paintSheet(this);
       return;
     }
@@ -531,8 +530,25 @@ export class Renderer {
 
   drawTag(x, y, seats, color, grow = 1) {
     const { u, stage } = this;
-    const entry = stage.picture(`tag|${color}|${seats}`, 50 * u, 32 * u, (ctx) => paintSeats(ctx, seats, PALETTE[color], u));
-    stage.drawPicture('top', entry, x, y, { scaleX: grow });
+    stage.drawPicture('top', stage.picture(`tag|${color}`, 50 * u, 32 * u, (ctx) => paintTag(ctx, PALETTE[color], u)), x, y, { scaleX: grow });
+    // Digit by digit, so that a new number needs no new picture: all the edges first, then what lies on them.
+    const digits = [...String(seats)];
+    const wide = digits.map((digit) => this.digitWidth(digit));
+    const all = wide.reduce((sum, w) => sum + w, 0);
+    for (const edge of [true, false]) {
+      let at = -all / 2;
+      digits.forEach((digit, i) => {
+        const entry = stage.picture(edge ? `edge|${color}|${digit}` : `digit|${digit}`, 20 * u, 30 * u, (ctx) => paintSeatDigit(ctx, digit, edge && PALETTE[color].dark, u));
+        stage.drawPicture('top', entry, x + (at + wide[i] / 2) * grow, y, { scaleX: grow });
+        at += wide[i];
+      });
+    }
+  }
+
+  digitWidth(digit) {
+    this.digitWidths ??= new Map();
+    if (!this.digitWidths.has(digit)) this.digitWidths.set(digit, seatDigitWidth(document.createElement('canvas').getContext('2d'), digit));
+    return this.digitWidths.get(digit) * this.u;
   }
 
   drawBadge(pose, car, kind) {

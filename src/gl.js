@@ -165,7 +165,11 @@ class Batch {
   }
 }
 
-const ATLAS = 2048;
+// The small pictures lie on two textures, the many little ones on the first and the few large ones on the second, so that
+// neither ever has to be cleared to make room for the other kind.
+const PAGES = [{ wide: 2048, high: 1024, most: 0.6 }, { wide: 2048, high: 2048, most: 0.8 }];
+const LARGE = 180;
+const NOTHING = { page: null };
 
 export class Stage {
   constructor(canvas, shapes, { clear = false } = {}) {
@@ -210,16 +214,28 @@ export class Stage {
     this.quad = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), gl.STATIC_DRAW);
-    this.layers = { ground: { batch: new Batch(), buffer: gl.createBuffer() }, top: { batch: new Batch(), buffer: gl.createBuffer() }, back: { batch: new Batch(), buffer: gl.createBuffer() } };
+    this.layers = { ground: { batch: new Batch(), buffer: gl.createBuffer(), runs: [] }, top: { batch: new Batch(), buffer: gl.createBuffer(), runs: [] }, back: { batch: new Batch(), buffer: gl.createBuffer(), runs: [] } };
     this.backdrop = this.newTexture();
     this.others = {};
     this.scenery = null;
     this.offset = 0;
     this.camera = null;
-    this.atlas = this.newTexture();
+    this.pages = PAGES.map((size) => ({ ...size, texture: this.newTexture() }));
     this.sheets = new Map();
     this.laid = [];
+    // How many pixels of new pictures may be painted right now; see `sparingly`.
+    this.sparing = Infinity;
     this.clearPictures();
+  }
+
+  // Draws something out of sight to have its pictures ready, but paints only a few of them: about `pixels` and
+  // at least one. True once none was left out.
+  sparingly(pixels, draw) {
+    this.sparing = pixels;
+    this.postponed = false;
+    draw();
+    this.sparing = Infinity;
+    return !this.postponed;
   }
 
   newTexture() {
@@ -234,11 +250,16 @@ export class Stage {
   }
 
   clearPictures() {
-    const { gl } = this;
     this.pictures = new Map();
-    this.shelf = { x: 1, y: 1, tall: 0 };
-    gl.bindTexture(gl.TEXTURE_2D, this.atlas);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, ATLAS, ATLAS, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    for (const page of this.pages) this.clearPage(page);
+  }
+
+  clearPage(page) {
+    const { gl } = this;
+    for (const [key, entry] of this.pictures) if (entry.page === page) this.pictures.delete(key);
+    Object.assign(page, { shelf: { x: 1, y: 1, tall: 0 }, full: false, age: 0 });
+    gl.bindTexture(gl.TEXTURE_2D, page.texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, page.wide, page.high, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   }
 
   resize(width, height, ratio) {
@@ -266,14 +287,30 @@ export class Stage {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
   }
 
+  // Big pictures can also come in strips, so that no single frame has to wait for a whole one: these make the room, and
+  // `strip` puts one in, `y` pixels down.
+  openBackdrop(name, width, height) {
+    return this.makeRoom((this.others[name] ??= this.newTexture()), width, height);
+  }
+
   // A sheet is a big picture with a texture of its own: the painted ground of one car park. Two can be out at once.
-  setSheet(key, canvas) {
+  openSheet(key, width, height) {
+    if (!this.sheets.has(key)) this.sheets.set(key, this.newTexture());
+    return this.makeRoom(this.sheets.get(key), width, height);
+  }
+
+  makeRoom(texture, width, height) {
     const { gl } = this;
-    const texture = this.sheets.get(key) ?? this.newTexture();
-    this.sheets.set(key, texture);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    return texture;
+  }
+
+  strip(texture, canvas, y) {
+    const { gl } = this;
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
   }
 
   dropSheet(key) {
@@ -286,42 +323,65 @@ export class Stage {
     if (this.sheets.has(key)) this.laid.push({ key, x: x + this.offset + width / 2, y: y + height / 2, width, height, alpha });
   }
 
-  // Throws the small pictures away before they fill their texture. Only between two frames, as they may be in use.
+  // Throws the small pictures away before they fill their texture. Only between two frames: what a frame has laid down
+  // already would show something else otherwise.
   tidy() {
-    if (this.shelf.y > ATLAS * 0.5) this.clearPictures();
+    for (const page of this.pages) {
+      page.age += 1;
+      // What is needed at the same time comes back at once, so there is no use in doing this over and over.
+      if (page.full || (page.shelf.y + page.shelf.tall > page.high * page.most && page.age > 600)) this.clearPage(page);
+    }
   }
 
-  // Pictures are painted once with the 2D canvas and kept in one big texture.
-  picture(key, width, height, paint, detail = this.ratio) {
-    let entry = this.pictures.get(key);
-    if (entry) return entry;
+  // Pictures are painted once with the 2D canvas and kept in one big texture. One that is only out once at a time, like a
+  // sign with another number on every level, names its `place`: the next one is painted over the last.
+  picture(key, width, height, paint, detail = this.ratio, place = null) {
+    let entry = this.pictures.get(place ?? key);
+    if (entry && (!place || entry.key === key)) return entry;
+    if (this.sparing <= 0) {
+      this.postponed = true;
+      return NOTHING;
+    }
     const canvas = document.createElement('canvas');
-    canvas.width = Math.min(ATLAS / 2, Math.max(1, Math.ceil(width * detail)));
-    canvas.height = Math.min(ATLAS / 2, Math.max(1, Math.ceil(height * detail)));
+    canvas.width = Math.min(1024, Math.max(1, Math.ceil(width * detail)));
+    canvas.height = Math.min(1024, Math.max(1, Math.ceil(height * detail)));
     const ctx = canvas.getContext('2d');
     ctx.scale(canvas.width / width, canvas.height / height);
     ctx.translate(width / 2, height / 2);
     paint(ctx);
-    const { shelf } = this;
-    if (shelf.x + canvas.width + 1 > ATLAS) Object.assign(shelf, { x: 1, y: shelf.y + shelf.tall + 1, tall: 0 });
-    if (shelf.y + canvas.height + 1 > ATLAS) {
-      this.clearPictures();
-      return this.picture(key, width, height, paint, detail);
-    }
+    this.sparing -= canvas.width * canvas.height;
     const { gl } = this;
-    gl.bindTexture(gl.TEXTURE_2D, this.atlas);
+    const page = entry?.page ?? this.pages[canvas.height > LARGE ? 1 : 0];
+    const { shelf, wide, high } = page;
+    gl.bindTexture(gl.TEXTURE_2D, page.texture);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, this.shelf.x, this.shelf.y, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
-    entry = { u: this.shelf.x / ATLAS, v: this.shelf.y / ATLAS, du: canvas.width / ATLAS, dv: canvas.height / ATLAS, width, height };
-    this.shelf.x += canvas.width + 1;
-    this.shelf.tall = Math.max(this.shelf.tall, canvas.height);
-    this.pictures.set(key, entry);
+    if (entry) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, Math.round(entry.u * wide), Math.round(entry.v * high), gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+      entry.key = key;
+      return entry;
+    }
+    if (shelf.x + canvas.width + 1 > wide) Object.assign(shelf, { x: 1, y: shelf.y + shelf.tall + 1, tall: 0 });
+    // `render` keeps enough room for every frame. Should it ever run out, one picture is missing once and none is wrong.
+    if (shelf.y + canvas.height + 1 > high) {
+      page.full = true;
+      return NOTHING;
+    }
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, shelf.x, shelf.y, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    entry = { page, u: shelf.x / wide, v: shelf.y / high, du: canvas.width / wide, dv: canvas.height / high, width, height, key };
+    shelf.x += canvas.width + 1;
+    shelf.tall = Math.max(shelf.tall, canvas.height);
+    this.pictures.set(place ?? key, entry);
     return entry;
   }
 
   // `flat` lays the picture on the ground, seen at the camera's angle.
   drawPicture(layer, entry, x, y, { scaleX = 1, scaleY = scaleX, turn = 0, alpha = 1, light = 1, flat = false } = {}) {
-    this.layers[layer].batch.add(x + this.offset, y, entry.width * scaleX, entry.height * scaleY, entry.u, entry.v, entry.du, turn + (flat ? 20 : 0), alpha, light, 0, entry.dv, 0, 0);
+    if (!entry.page) return;
+    const { batch, runs } = this.layers[layer];
+    // One run for every stretch of pictures from the same page: they have to be laid down in this order.
+    if (runs.at(-1)?.page === entry.page) runs.at(-1).count += 1;
+    else runs.push({ page: entry.page, from: batch.count, count: 1 });
+    batch.add(x + this.offset, y, entry.width * scaleX, entry.height * scaleY, entry.u, entry.v, entry.du, turn + (flat ? 20 : 0), alpha, light, 0, entry.dv, 0, 0);
   }
 
   drawShape(name, x, y, z, heading, sx, sy, sz, color, { tilt = 0, alpha = 1, step = 0, stride = 0 } = {}) {
@@ -332,21 +392,26 @@ export class Stage {
     const { gl, instancing } = this;
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, batch.data.subarray(0, batch.count * FLOATS), gl.DYNAMIC_DRAW);
+    this.pointAt(0);
     for (let i = 0; i < 4; i++) {
       gl.enableVertexAttribArray(3 + i);
-      gl.vertexAttribPointer(3 + i, i < 3 ? 4 : 2, gl.FLOAT, false, FLOATS * 4, i * 16);
       instancing.vertexAttribDivisorANGLE(3 + i, 1);
     }
   }
 
+  pointAt(first) {
+    const { gl } = this;
+    for (let i = 0; i < 4; i++) gl.vertexAttribPointer(3 + i, i < 3 ? 4 : 2, gl.FLOAT, false, FLOATS * 4, first * FLOATS * 4 + i * 16);
+  }
+
+  // Everything in a layer, from one texture, or from the pages its pictures lie on.
   drawLayer(layer, texture) {
     const { gl } = this;
-    const { batch, buffer } = this.layers[layer];
+    const { batch, buffer, runs } = this.layers[layer];
     if (!batch.count) return;
     gl.useProgram(this.pictureProgram);
     gl.uniform4f(this.where.pictureScreen, ...this.view());
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.uniform1i(this.where.image, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
     gl.enableVertexAttribArray(0);
@@ -354,8 +419,12 @@ export class Stage {
     gl.disableVertexAttribArray(1);
     gl.disableVertexAttribArray(2);
     this.instanceAttributes(buffer, batch);
-    this.instancing.drawArraysInstancedANGLE(gl.TRIANGLE_STRIP, 0, 4, batch.count);
-    batch.count = 0;
+    for (const { page, from, count } of texture ? [{ from: 0, count: batch.count }] : runs) {
+      gl.bindTexture(gl.TEXTURE_2D, texture ?? page.texture);
+      if (from) this.pointAt(from);
+      this.instancing.drawArraysInstancedANGLE(gl.TRIANGLE_STRIP, 0, 4, count);
+    }
+    batch.count = runs.length = 0;
   }
 
   drawMesh(mesh) {
@@ -376,6 +445,7 @@ export class Stage {
     const { gl } = this;
     if (this.lost) {
       for (const holder of [...Object.values(this.meshes), ...Object.values(this.layers)]) holder.batch.count = 0;
+      for (const { runs } of Object.values(this.layers)) runs.length = 0;
       this.laid.length = 0;
       return;
     }
@@ -398,7 +468,7 @@ export class Stage {
       this.drawLayer('back', this.sheets.get(key));
     }
     this.laid.length = 0;
-    this.drawLayer('ground', this.atlas);
+    this.drawLayer('ground');
 
     gl.useProgram(this.shapeProgram);
     gl.uniform4f(this.where.shapeScreen, ...this.view());
@@ -411,6 +481,7 @@ export class Stage {
     gl.enable(gl.BLEND);
     this.drawMesh(this.meshes.ice);
     gl.disable(gl.DEPTH_TEST);
-    this.drawLayer('top', this.atlas);
+    this.drawLayer('top');
+    this.tidy();
   }
 }

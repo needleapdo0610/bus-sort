@@ -174,13 +174,34 @@ function showLevelCard(number) {
 
 function startLevel(number, { restart = false } = {}) {
   if (restart) return playAgain();
-  whenReady(number, () => {
-    begin(new Game(loadLevel(number)));
-    store.number = number;
-    store.boosters = store.bestCombo = 0;
-    screens.close();
-    save();
-  });
+  whenReady(number, () => enter(number));
+}
+
+function enter(number) {
+  begin(new Game(loadLevel(number)));
+  store.number = number;
+  store.boosters = store.bestCombo = 0;
+  screens.close();
+  save();
+}
+
+// The level before this one once more. The camera goes down to the open ground and up again; meanwhile it takes its place.
+function playLast() {
+  const number = game.level.number - 1;
+  const go = () => {
+    world.go('field', { passing: true });
+    wake();
+    let waiting = 2;
+    const oneReady = () => {
+      waiting -= 1;
+      // Somebody who has gone elsewhere in the meantime stays there.
+      if (!waiting && world.passing && world.at === 'field') enter(number);
+    };
+    world.whenThere = oneReady;
+    whenReady(number, oneReady);
+  };
+  if (!boardTouched()) return go();
+  openDialog({ title: '再玩上一關？', body: `第 ${game.level.number} 關玩到一半的進度不會保留`, actions: [{ label: `玩第 ${number} 關`, primary: true, run: go }, { label: '繼續玩' }] });
 }
 
 // The same level once more, on the spot: buses that had left roll back to their places, and the people run to theirs.
@@ -281,17 +302,20 @@ function begin(nextGame, people) {
   wake();
 }
 
-// Lays out and paints the next level in a quiet moment, so that the way there never has to wait for it. Somebody who never
-// leaves a quiet moment gets it done after a while all the same.
+// Lays out and paints the next level in quiet moments, one small step at a time, so that neither this level nor the way to
+// the next one ever has to wait for it. Somebody who never leaves a quiet moment gets it done after a while all the same.
 const QUIET = 700;
+const SETTLED = 1500;
 const LONGEST_WAIT = 9000;
-const STEP_GAP = 160;
+const STEP_GAP = 90;
 function lookAhead(now = false) {
   const number = game.level.number + 1;
   if (ahead?.number === number || (!now && (world.ride || world.trip || scene.hold))) return;
-  const calm = !scene.movers.length && !scene.walkers.length && !scene.leaving.length && scene.time - (scene.touched ?? 0) > QUIET;
-  if (!game.isWon() && ((!calm && scene.time < LONGEST_WAIT) || scene.time < (scene.nextStep ?? 0))) return;
-  // One step at a time and a few pictures apart, so that no single one is late.
+  if (!game.isWon()) {
+    const played = scene.time - (scene.arrived ?? 0);
+    const calm = !scene.movers.length && !scene.walkers.length && !scene.leaving.length && scene.time - (scene.touched ?? 0) > QUIET;
+    if (played < SETTLED * store.speed || (!calm && played < LONGEST_WAIT) || scene.time < (scene.nextStep ?? 0)) return;
+  }
   scene.nextStep = scene.time + STEP_GAP * store.speed;
   const order = orderNext(number);
   let level = levelCache.get(number);
@@ -305,25 +329,43 @@ function lookAhead(now = false) {
     level = generateLevel(number, levelSpec(number, order));
     levelCache.set(number, level);
   }
-  if (ahead?.level !== level) {
-    renderer.stage.tidy();
-    ahead = { level, number: 0, lot: renderer.prepareLot(level) };
-    return;
-  }
-  if (!ahead.scene) {
-    const next = makeScene(new Game(level));
-    next.crowd = new Crowd(next.game, renderer);
-    next.motion = new LotMotion(next.game, ahead.lot);
-    next.crowd.update(0, 0, 0);
-    next.crowd.update(4000, 0, 0);
-    ahead.scene = next;
-    world.prepareStreet(number);
-    return;
-  }
-  // Drawn once out of sight: whatever it needs in small pictures is there from then on.
-  world.warm(number, game.level.number % 10 === 0);
-  renderer.drawStation(ahead.scene, { lot: ahead.lot, x: renderer.width * 40 });
-  ahead.number = number;
+  if (ahead?.level !== level) ahead = { level, number: 0, steps: stepsTo(level) };
+  ahead.steps.shift()();
+  if (!ahead.steps.length) ahead.number = number;
+}
+
+function stepsTo(level) {
+  const { number } = level;
+  const first = (more) => ahead.steps.unshift(...more);
+  // Drawn out of sight: whatever it needs in small pictures is there from then on.
+  const rehearse = () => {
+    const done = renderer.stage.sparingly(30000, () => {
+      world.warm(number, game.level.number % 10 === 0);
+      renderer.drawStation(ahead.scene, { lot: ahead.lot, x: renderer.width * 40 });
+    });
+    if (!done) first([rehearse]);
+  };
+  return [
+    () => {
+      const strips = [];
+      ahead.lot = renderer.prepareLot(level, strips);
+      first(strips);
+    },
+    () => {
+      const next = makeScene(new Game(level));
+      next.crowd = new Crowd(next.game, renderer);
+      next.motion = new LotMotion(next.game, ahead.lot);
+      next.crowd.update(0, 0, 0);
+      next.crowd.update(4000, 0, 0);
+      ahead.scene = next;
+    },
+    () => {
+      const strips = [];
+      world.prepareStreet(number, strips);
+      first(strips);
+    },
+    rehearse,
+  ];
 }
 
 // As it will be once the present level has been won.
@@ -565,7 +607,7 @@ function sendCar(id, airlift, byItself = false) {
 function sendOff(id, slot, airlift, from = renderer.carPose(id, scene.beltTime)) {
   scene.nudges.delete(id);
   scene.bumps = scene.bumps.filter((b) => b.id !== id);
-  const mover = { id, airlift, slot, from: { ...from, way: scene.motion.wayOut(id) }, slotCount: 0, travelled: 0, age: 0, smoked: 0, arrow: false, pose: { ...from } };
+  const mover = { id, type: game.level.cars[id].type, airlift, slot, from: { ...from, way: scene.motion.wayOut(id) }, slotCount: 0, travelled: 0, age: 0, smoked: 0, arrow: false, pose: { ...from } };
   planRoute(mover);
   scene.movers.push(mover);
 }
@@ -667,24 +709,24 @@ function finishTool() {
   wake();
 }
 
-function puff(x, y, { z = 0, spread = 0, size = 4, life = 350, rise = 0, drift = 0 } = {}) {
+function puff(x, y, { into = scene, z = 0, spread = 0, size = 4, life = 350, rise = 0, drift = 0 } = {}) {
   const angle = Math.random() * Math.PI * 2;
   const away = Math.sqrt(Math.random()) * spread;
-  scene.puffs.push({
+  into.puffs.push({
     x: x + Math.cos(angle) * away, y: y + Math.sin(angle) * away * GROUND, z: z + Math.random() * spread * 0.5,
     vx: Math.cos(angle) * drift, vy: Math.sin(angle) * drift, r: size * (0.7 + Math.random() * 0.6), turn: angle, rise, age: 0, life: life * (0.75 + Math.random() * 0.5), shade: Math.random() < 0.35,
   });
 }
 
 // Two dotted tracks of dust, one behind each rear wheel.
-function trailSmoke(vehicle, distance) {
+function trailSmoke(vehicle, distance, into) {
   const { u } = renderer;
   const { x, y, heading, scale } = vehicle.pose;
-  const back = CAR_TYPES[game.level.cars[vehicle.id].type].length * scale * 0.42;
+  const back = CAR_TYPES[vehicle.type].length * scale * 0.42;
   for (vehicle.smoked += distance; vehicle.smoked > SMOKE_GAP * u; vehicle.smoked -= SMOKE_GAP * u) {
     for (const side of [-1, 1]) {
       const across = side * scale * 2.5;
-      puff(x - Math.cos(heading) * back - Math.sin(heading) * across, y + (-Math.sin(heading) * back + Math.cos(heading) * across) * GROUND, { z: 1.5 * u, spread: 2 * u, size: 4 * u });
+      puff(x - Math.cos(heading) * back - Math.sin(heading) * across, y + (-Math.sin(heading) * back + Math.cos(heading) * across) * GROUND, { into, z: 1.5 * u, spread: 2 * u, size: 4 * u });
     }
   }
 }
@@ -705,7 +747,7 @@ const turnTo = (from, to, share) => from + Math.atan2(Math.sin(to - from), Math.
 function someoneAhead(mover) {
   const { x, y, heading, scale } = mover.pose;
   const [dx, dy] = [Math.cos(heading), Math.sin(heading)];
-  const lengthOf = (one) => CAR_TYPES[game.level.cars[one.id].type].length * one.pose.scale;
+  const lengthOf = (one) => CAR_TYPES[one.type].length * one.pose.scale;
   return scene.movers.some((other) => {
     if (other === mover || other.airlift || other.age <= mover.age || Math.cos(other.pose.heading - heading) < 0.94) return false;
     const [ox, oy] = [other.pose.x - x, (other.pose.y - y) / GROUND];
@@ -773,11 +815,12 @@ function celebrateFullCar({ pose }) {
 }
 
 // A full bus waits a moment in its smoke, backs out, swings round and rolls away to the right, slowly at first.
-function advanceLeaving(car, dt, end = renderer.width + 60 * renderer.u) {
+// `home` is the scene it belongs to, which may be the level before while the camera is on its way.
+function advanceLeaving(car, dt, home = scene, end = renderer.width + 60 * renderer.u) {
   const { u } = renderer;
   const slot = renderer.slotPose(car.slot, car.slots);
   const { pose } = car;
-  if (scene.boarding.get(car.id)) {
+  if (home.boarding.get(car.id)) {
     Object.assign(pose, slot);
     return false;
   }
@@ -794,7 +837,7 @@ function advanceLeaving(car, dt, end = renderer.width + 60 * renderer.u) {
   pose.x = slot.x + (corner.x - slot.x) * back + 0.5 * EXIT_ACCELERATION * u * driving * driving;
   pose.y = slot.y + (corner.y - slot.y) * back;
   pose.heading = turnTo(SLOT_HEADING, 0, turn);
-  if (back > 0) trailSmoke(car, Math.hypot(pose.x - before.x, pose.y - before.y));
+  if (back > 0) trailSmoke(car, Math.hypot(pose.x - before.x, pose.y - before.y), home);
   return pose.x > end;
 }
 
@@ -820,7 +863,7 @@ function sendWalkers(boarded) {
       t: 0, path: null, x: person?.x ?? spot.x, y: person?.y ?? spot.y, z: 0, size: 1, heading: person?.heading ?? spot.heading, seed: place, step: person?.step ?? 0, stride: person?.stride ?? 0,
     });
     scene.boarding.set(id, (scene.boarding.get(id) ?? 0) + 1);
-    if (full) scene.leaving.push({ id, slot, slots: game.slots.length, t: 0, smoked: 0, pose: { ...renderer.slotPose(slot, game.slots.length) } });
+    if (full) scene.leaving.push({ id, type: game.level.cars[id].type, slot, slots: game.slots.length, t: 0, smoked: 0, pose: { ...renderer.slotPose(slot, game.slots.length) } });
   }
   if (!boarded.length) return;
   scene.settled = false;
@@ -969,7 +1012,7 @@ function setOff() {
   while (store.stars[store.frontier]) store.frontier += 1;
   store.boosters = store.bestCombo = 0;
   scene.leaving = scene.leaving.filter((car) => car !== last);
-  const bus = { ...game.level.cars[last.id], color: game.colors[last.id], pose: last.pose };
+  const bus = { type: last.type, color: game.colors[last.id], pose: last.pose };
   const impatient = Boolean(scene.hold);
   behind = scene;
   behind.hold = null;
@@ -990,6 +1033,7 @@ function setOff() {
 
 function arrive() {
   behind = null;
+  scene.arrived = scene.time;
   introduce();
 }
 
@@ -1087,7 +1131,7 @@ function openMenu() {
       { label: () => (store.theme === 'dark' ? '外觀：深色' : '外觀：淺色'), icon: () => svgIcon(ICONS.theme(store.theme === 'dark')), on: () => true, run: toggleTheme },
       { label: () => `速度 ${store.speed} 倍`, icon: () => `<b>x${store.speed}</b>`, on: () => true, run: nextSpeed },
     ],
-    actions: [{ label: '繼續玩', primary: true }, { label: '重玩這關', run: restart }, { label: '選擇關卡', run: screens.openLevels }, { label: '回主畫面', run: screens.openHome }],
+    actions: [{ label: '繼續玩', primary: true }, ...(game.level.number > 1 ? [{ label: '再玩上一關', run: playLast }] : []), { label: '重玩這關', run: restart }, { label: '選擇關卡', run: screens.openLevels }, { label: '回主畫面', run: screens.openHome }],
   });
 }
 
@@ -1107,6 +1151,24 @@ function letGo() {
   if (scene) scene.hold = null;
 }
 
+// On the way a tap means: faster. As soon as a bus of the next stop can be seen, a calm tap sends it off; quick taps one
+// after the other go on meaning faster until a moment after the camera has come to rest.
+const RUSH_GAP = 450;
+let lastRush = -Infinity;
+let lastOnTheWay = -Infinity;
+const onTheWay = () => Boolean(world.riding || world.trip);
+
+function onlyHurries() {
+  const now = performance.now();
+  if (onTheWay()) lastOnTheWay = now;
+  world.hurry();
+  const gap = now - lastRush;
+  const rest = now - lastOnTheWay;
+  const rush = !world.open || (gap < RUSH_GAP && rest < 350) || (gap < 300 && rest < 600);
+  if (rush) lastRush = now;
+  return rush;
+}
+
 const moves = { star: (i) => sounds.star(i, 0), sign: turnSign, arrive: () => behind && arrive() };
 
 function frame(now) {
@@ -1119,11 +1181,12 @@ function frame(now) {
   lastFrame = now;
   // An open dialog and the other places of the world hold the game still. The way to the next stop goes on by itself.
   const playing = !dialogOpen && world.at === 'station';
+  if (onTheWay()) lastOnTheWay = now;
   if (!playing) letGo();
   if (scene.hold) scene.hold.age += dt;
   if (playing) for (let i = 0; i < store.speed; i++) update(dt);
   if (behind) {
-    behind.leaving = behind.leaving.filter((car) => !advanceLeaving(car, dt, renderer.split ? renderer.width + 40 * renderer.u : world.way + renderer.width));
+    behind.leaving = behind.leaving.filter((car) => !advanceLeaving(car, dt, behind, renderer.split ? renderer.width + 40 * renderer.u : world.way + renderer.width));
     driftAway(behind, dt);
     behind.beltTime += dt;
     behind.motion.update(dt);
@@ -1141,7 +1204,7 @@ function placePages() {
   for (const [id, place] of [['home', 'home'], ['levels', 'field']]) {
     const page = $(id);
     const { x, y, veil } = world.away(place);
-    const seen = Math.abs(x) < renderer.width - 1 && Math.abs(y) < renderer.height - 1 && (world.at === place || Boolean(world.trip));
+    const seen = Math.abs(x) < renderer.width - 1 && Math.abs(y) < renderer.height - 1 && (world.at === place || Boolean(world.trip)) && !(world.passing && place === 'field');
     if (page.hidden === seen) page.hidden = !seen;
     if (!seen) continue;
     const lean = place === 'home' ? world.lean : 0;
@@ -1161,12 +1224,11 @@ $('stage').addEventListener('pointerdown', (event) => {
   if (!scene || event.button > 0) return;
   if (dialogOpen || world.at !== 'station') return;
   const [x, y] = world.toWorld(event.clientX / view.zoom, event.clientY / view.zoom);
-  // On the way a tap means: faster. As soon as a bus of the next stop can be seen, it can be tapped as well.
-  world.hurry();
-  if (!world.open || scene.closing) return;
+  if (onlyHurries() || scene.closing) return;
   scene.touched = scene.time;
   scene.ripples.push({ x, y, age: 0, life: 620 });
   const id = renderer.carAt(game, x, y, scene.beltTime);
+  if (id < 0 && onTheWay()) lastRush = performance.now();
   if (id >= 0) tapCar(id);
   else if (renderer.spareSlotAt(game, x, y)) tools['add-slot']();
   else if (scene.picking) setPicking(false);
@@ -1197,7 +1259,7 @@ for (const [id, run] of Object.entries(tools)) {
   $(id).addEventListener('click', () => {
     unlockAudio();
     // On the way to the next stop there is nothing to use them on yet, and they would cost it a star.
-    if (!world.open) return world.hurry();
+    if (onlyHurries()) return;
     if (!dialogOpen && !scene.closing) run();
   });
 }

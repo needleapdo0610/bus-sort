@@ -77,9 +77,18 @@ export function paintNoted(ctx, r) {
   ctx.stroke();
 }
 
-export function paintSeats(ctx, seats, { tag, dark }, u) {
-  fillRound(ctx, -23 * u, -13.5 * u, 46 * u, 27 * u, 8.5 * u, tag);
-  write(ctx, String(seats), 21 * u, '#fff', dark, 3.4 * u, 1 * u);
+export const paintTag = (ctx, { tag }, u) => fillRound(ctx, -23 * u, -13.5 * u, 46 * u, 27 * u, 8.5 * u, tag);
+
+const SEATS_SIZE = 21;
+// One digit of the number of free seats: with `edge` only the dark line around it, otherwise the digit itself.
+export function paintSeatDigit(ctx, digit, edge, u) {
+  if (edge) write(ctx, digit, SEATS_SIZE * u, edge, edge, 3.4 * u, 1 * u);
+  else write(ctx, digit, SEATS_SIZE * u, '#fff', null, 0, 1 * u);
+}
+
+export function seatDigitWidth(ctx, digit) {
+  ctx.font = `900 ${SEATS_SIZE}px ${FONT}`;
+  return ctx.measureText(digit).width;
 }
 
 const BAYS = {

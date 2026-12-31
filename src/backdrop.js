@@ -247,3 +247,24 @@ export function paintLot(ctx, x, y, width, height, look) {
   ctx.fillStyle = shaded(ctx, 0, y, 0, y + height, look.lot);
   ctx.fillRect(x, y, width, height);
 }
+
+// Paints something big in strips. The answer is a list of steps, one for each, to be taken whenever there is time.
+const STRIP = 150000;
+export function inStrips(stage, whole, width, height, paint) {
+  const tall = Math.max(1, Math.ceil(height / Math.ceil((width * height) / STRIP)));
+  return Array.from({ length: Math.ceil(height / tall) }, (_, i) => () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = Math.min(tall, height - i * tall);
+    const ctx = canvas.getContext('2d');
+    ctx.translate(0, -i * tall);
+    paint(ctx);
+    stage.strip(whole, canvas, i * tall);
+  });
+}
+
+// Takes the steps at once, or puts them on the list `later`. `rest` always knows which ones are still to come.
+export function takeSteps(rest, later) {
+  if (later) later.push(...rest.map(() => () => rest.shift()?.()));
+  else for (const step of rest.splice(0)) step();
+}

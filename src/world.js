@@ -2,6 +2,7 @@
 // The stop being played stands at 0. To its left lies the stretch of road that led there, where the title waits; the next
 // stretch and the next stop are to its right. The levels can be chosen on the open ground below.
 import { PALETTE, rgbOf } from './art.js';
+import { takeSteps } from './backdrop.js';
 import { CAR_TYPES } from './geometry.js';
 import { GROUND, RISE } from './gl.js';
 import { LETTERS, clamp, paintLetter, smooth, spring, starPath, wobble } from './letters.js';
@@ -17,16 +18,24 @@ const RUSH = 2.7;
 // From here on the next car park is in the picture and takes taps.
 const OPEN = 1650;
 const PICKUPS = [640, 880, 1120];
-const LETTERS_AT = 470;
+const LETTERS_AT = 380;
 const CALM_RIDE = 1250;
 const mix = (a, b, t) => a + (b - a) * t;
 
-// Sets off gently, travels evenly, and comes to rest gently.
-const glide = (t, a = 0.34) => {
-  const v = 1 / (1 - a);
-  if (t < a) return (v * t * t) / (2 * a);
-  if (t > 1 - a) return 1 - (v * (1 - t) ** 2) / (2 * a);
-  return v * (t - a / 2);
+// Sets off gently, takes it easy where the people stand, and comes to rest gently. Added up once from the speed.
+const GLIDE = [0];
+for (let i = 0; i < 400; i++) {
+  const t = (i + 0.5) / 400;
+  GLIDE.push(GLIDE[i] + smooth(clamp(t / 0.28)) * smooth(clamp((1 - t) / 0.28)) * (1 - 0.5 * smooth(clamp(1 - Math.abs(t - 0.5) / 0.3))));
+}
+const glide = (t) => {
+  const i = Math.min(399, Math.floor(t * 400));
+  return mix(GLIDE[i], GLIDE[i + 1], t * 400 - i) / GLIDE[400];
+};
+// Follows `v` between two ends and slows down softly before each of them.
+const within = (v, low, high, soft) => {
+  const past = (x) => (x <= -soft ? 0 : x >= soft ? x : (x + soft) ** 2 / (4 * soft));
+  return low + past(v - low) - past(v - high);
 };
 const seeded = (seed) => () => ((seed = (seed * 48271) % 2147483647) / 2147483647);
 
@@ -59,16 +68,21 @@ export class World {
     this.ride = this.trip = this.coach = null;
     if (this.at !== 'station') this.prepareField();
     this.camera = this.spot(this.at);
+    // Whoever waits for the camera to get there still hears of it.
+    if (this.whenThere) this.trip = { from: this.camera, to: this.camera, t: 0, time: 1 };
   }
 
   // Paints the stretch of road that leads to a level. Two are kept: the one behind and the one ahead.
-  prepareStreet(number) {
-    if (this.streets.has(number) || !this.long) return;
+  // Given a list `later`, the painting is left on it in small steps.
+  prepareStreet(number, later) {
+    if (!this.long) return;
+    if (this.streets.has(number)) return takeSteps(this.streets.get(number).rest, later);
     const name = `street${number % 2}`;
     for (const [other, { name: used }] of this.streets) if (used === name) this.streets.delete(other);
     const made = paintStreet(this.renderer, name, number, this.long);
     const random = seeded(number * 7349 + 5);
     this.streets.set(number, { ...made, name, dice: Array.from({ length: 160 }, random) });
+    takeSteps(made.rest, later);
   }
 
   // Another level takes the place of the one being played. Whatever is in the picture stays as it is.
@@ -114,8 +128,9 @@ export class World {
     }
   }
 
-  // Travels to another place of the world.
-  go(place) {
+  // Travels to another place of the world. `passing` through the open ground, the page with the levels stays away.
+  go(place, { passing = false } = {}) {
+    this.passing = passing || (this.passing && place === 'station' && this.at === 'field');
     if (this.at === place) return;
     this.prepare(place);
     const from = { ...this.camera };
@@ -207,6 +222,9 @@ export class World {
       if (share >= 1) {
         this.trip = null;
         this.camera = this.spot(this.at);
+        const there = this.whenThere;
+        this.whenThere = null;
+        there?.();
       }
     }
     if (this.coach?.t > 2600) this.coach = null;
@@ -219,7 +237,7 @@ export class World {
 
   rideCamera(t) {
     const { width, height, u, split } = this.renderer;
-    const near = split ? 0.26 : 0.4;
+    const near = split ? 0.26 : 0.36;
     const go = glide(clamp((t - 60) / (RIDE - 60)));
     const close = smooth(clamp(t / 620)) * (1 - smooth(clamp((t - RIDE + 760) / 760)));
     const zoom = 1 + near * close;
@@ -351,7 +369,7 @@ export class World {
     });
     if (!ride || this.staying(ride) <= 0.02) return;
     const cx = -long * 0.5 - (split ? 40 * u : 0);
-    const front = split ? [[-262, 634, 2.2], [-300, 706, 2.3]] : [[-238, 700, 2.5], [240, 704, 2.5], [-190, 916, 2.8], [-98, 938, 2.9], [0, 920, 2.7], [98, 940, 2.9]];
+    const front = split ? [[-262, 634, 2.2], [-300, 706, 2.3]] : [[-190, 916, 2.8], [-98, 938, 2.9], [0, 920, 2.7], [98, 940, 2.9]];
     front.forEach(([dx, y, size], i) => {
       const x = cx + dx * u;
       if (x > left - 60 * u && x < right + 60 * u) this.person(CROWD[(i * 2 + 1 + shift) % CROWD.length], x, y * u, size * u * this.staying(ride), dice[70 + i], { high: 6 + 13 * Math.max(0, 1 - Math.abs(x - (bus ?? x)) / (330 * u)) });
@@ -459,7 +477,7 @@ export class World {
   letter(i) {
     const { stage, u, ratio } = this.renderer;
     const letter = LETTERS[i];
-    return stage.picture(`letter${i}`, letter.wide + 40, 146, (ctx) => paintLetter(ctx, letter, 1), Math.min(4, Math.max(1.5, ratio * u * 2)));
+    return stage.picture(`letter${i}`, letter.wide + 40, 146, (ctx) => paintLetter(ctx, letter, 1), Math.min(3, Math.max(1.5, ratio * u * 1.7)));
   }
 
   // The sign beside the road names the next stop; ten small lamps below count up to the next big one.
@@ -495,7 +513,7 @@ export class World {
         ctx.fillStyle = i < lit ? '#ffd23f' : 'rgba(255,255,255,.34)';
         ctx.fill();
       }
-    }, 2);
+    }, 2, 'sign');
   }
 
   // Under the letters on every tenth level.
@@ -527,7 +545,7 @@ export class World {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(`第 ${number} 關`, 0, -2);
-    }, 2);
+    }, 2, 'ribbon');
   }
 
   // Everything a ride needs is painted ahead of time, so that no frame of it has to wait.
@@ -569,8 +587,10 @@ export class World {
       return;
     }
     const cx = -long * 0.5 - (split ? 62 * u : 0);
-    this.title(cx + 4 * u, (split ? 652 : 700) * u, (split ? 118 : 150) * u, t - LETTERS_AT, stay);
-    if (ride.big && t > LETTERS_AT + 300) stage.drawPicture('top', this.ribbon(number), cx, (split ? 726 : 806) * u, { scaleX: u * stay * spring(clamp((t - LETTERS_AT - 300) / 300)) });
+    // The letters come along with the camera for a while, so that there is time to read them.
+    const beside = split ? within(this.camera.x, cx - 36 * u, cx + 14 * u, 50 * u) : within(this.camera.x, -long + 88 * u, -165 * u, 60 * u);
+    this.title(beside + 3 * u, (split ? 652 : 700) * u, (split ? 118 : 124) * u, t - LETTERS_AT, stay);
+    if (ride.big && t > LETTERS_AT + 300) stage.drawPicture('top', this.ribbon(number), beside, (split ? 726 : 796) * u, { scaleX: u * stay * spring(clamp((t - LETTERS_AT - 300) / 300)) });
     if (!split) stage.drawPicture('top', this.sign(number + 1), cx + 205 * u, 902 * u, { scaleX: u * stay });
 
     // The stars lie on the road. The bus picks them up and carries them along.
