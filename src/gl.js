@@ -319,8 +319,9 @@ export class Stage {
   }
 
   // Lies on the backdrop, under everything else; x and y are its top left corner.
-  drawSheet(key, x, y, width, height, alpha = 1) {
-    if (this.sheets.has(key)) this.laid.push({ key, x: x + this.offset + width / 2, y: y + height / 2, width, height, alpha });
+  // `from` and `to` are for laying down only a part of its width.
+  drawSheet(key, x, y, width, height, alpha = 1, from = 0, to = 1) {
+    if (this.sheets.has(key)) this.laid.push({ key, x: x + this.offset + (width * (from + to)) / 2, y: y + height / 2, width: width * (to - from), height, alpha, from, share: to - from });
   }
 
   // Throws the small pictures away before they fill their texture. Only between two frames: what a frame has laid down
@@ -462,9 +463,9 @@ export class Stage {
         this.drawLayer('back', name ? this.others[name] : this.backdrop);
       }
     }
-    for (const { key, x, y, width, height, alpha } of this.laid) {
+    for (const { key, x, y, width, height, alpha, from, share } of this.laid) {
       if (!this.sheets.has(key)) continue;
-      this.layers.back.batch.add(x, y, width, height, 0, 0, 1, 0, alpha, 1, 0, 1);
+      this.layers.back.batch.add(x, y, width, height, from, 0, share, 0, alpha, 1, 0, 1, 0, 0);
       this.drawLayer('back', this.sheets.get(key));
     }
     this.laid.length = 0;

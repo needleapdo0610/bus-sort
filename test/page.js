@@ -1,6 +1,7 @@
 // Just enough of a page to run the whole game without a browser: elements that remember what is set on them, a screen that
 // takes every drawing call and shows nothing, and a clock that only moves when a test says so.
 import { readFileSync } from 'node:fs';
+import { generateLevel, levelSpec } from '../src/generator.js';
 
 const nothing = () => {};
 const canvasContext = () => new Proxy({ measureText: () => ({ width: 12 }), createLinearGradient: () => ({ addColorStop: nothing }), createRadialGradient: () => ({ addColorStop: nothing }) }, {
@@ -45,7 +46,8 @@ class Element extends EventTarget {
 let opened = 0;
 
 // Opens the game at a level. Every call is a new page.
-export async function openPage(level, { width = 390, height = 844, ratio = 3 } = {}) {
+// `worker` stands in for the helper that lays levels out: it answers after that many milliseconds.
+export async function openPage(level, { width = 390, height = 844, ratio = 3, worker = 0 } = {}) {
   const page = { now: 1000, errors: [] };
   const elements = new Map();
   for (const [, tag, id] of readFileSync(new URL('../index.html', import.meta.url), 'utf8').matchAll(/<(\w+)[^>]*\bid="([^"]+)"/g)) elements.set(id, Object.assign(new Element(tag, id === 'stage'), { id }));
@@ -61,7 +63,7 @@ export async function openPage(level, { width = 390, height = 844, ratio = 3 } =
   for (const [name, value] of Object.entries({
     document, window: globalThis, innerWidth: width, innerHeight: height, devicePixelRatio: ratio, screen: { width, height }, navigator: {}, history: { replaceState: nothing },
     location: { search: `?level=${level}`, hash: '', pathname: '/', protocol: 'https:', href: 'https://game.test/' }, localStorage: { getItem: () => null, setItem: nothing, removeItem: nothing },
-    matchMedia: () => ({ matches: false, addEventListener: nothing }), getComputedStyle: () => ({ zoom: 1 }), Path2D: class {}, Worker: undefined,
+    matchMedia: () => ({ matches: false, addEventListener: nothing }), getComputedStyle: () => ({ zoom: 1 }), Path2D: class {}, Worker: worker ? class { postMessage({ number, gentle }) { setTimeout(() => this.onmessage({ data: { number, level: generateLevel(number, levelSpec(number, { gentle })) } }), worker); } } : undefined,
     addEventListener: (...all) => events.addEventListener(...all), dispatchEvent: (event) => events.dispatchEvent(event),
     setTimeout: (run, wait = 0) => (timers.push({ id: ++count, at: page.now + wait, run }), count), clearTimeout: (id) => (timers = timers.filter((one) => one.id !== id)),
     requestAnimationFrame: (run) => (frames.push(run), ++count),
@@ -81,11 +83,20 @@ export async function openPage(level, { width = 390, height = 844, ratio = 3 } =
     frames = [];
     for (const run of now) run(page.now);
   };
+  const finger = (x, y) => ({ clientX: x, clientY: y, button: 0, buttons: 1, pointerId: 1, pointerType: 'touch', isPrimary: true });
+  page.press = (x, y) => {
+    events.dispatchEvent(Object.assign(new Event('pointerdown'), finger(x, y)));
+    elements.get('stage').dispatchEvent(Object.assign(new Event('pointerdown'), finger(x, y)));
+  };
+  page.lift = (x, y) => events.dispatchEvent(Object.assign(new Event('pointerup'), finger(x, y)));
   page.tap = (x, y) => {
-    const at = { clientX: x, clientY: y, button: 0, buttons: 1, pointerId: 1, pointerType: 'touch', isPrimary: true };
-    events.dispatchEvent(Object.assign(new Event('pointerdown'), at));
-    elements.get('stage').dispatchEvent(Object.assign(new Event('pointerdown'), at));
-    events.dispatchEvent(Object.assign(new Event('pointerup'), at));
+    page.press(x, y);
+    page.lift(x, y);
+  };
+  page.resize = (w, h) => {
+    set('innerWidth', w);
+    set('innerHeight', h);
+    events.dispatchEvent(new Event('resize'));
   };
   return page;
 }

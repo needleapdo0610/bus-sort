@@ -8,12 +8,24 @@ const WALK_TURNS = 24;
 const POSES = 8;
 const HALF = 34;
 
+// Lets go of the oldest pictures, a few at a time: to paint them all again at once would hold up the game for seconds.
+export function makeRoomIn(pictures, most) {
+  if (pictures.size < most) return;
+  let gone = Math.ceil(most / 50);
+  for (const key of pictures.keys()) {
+    pictures.delete(key);
+    if (!--gone) return;
+  }
+}
+
 export class SoftStage {
   constructor(canvas, shapes) {
     this.canvas = canvas;
     this.shapes = shapes;
     this.ctx = canvas.getContext('2d');
+    // Passengers and everything else are kept apart: there are far more pictures of passengers, and they come back all the time.
     this.stamps = new Map();
+    this.crowd = new Map();
     this.pictures = new Map();
     this.layers = { ground: [], solid: [], top: [] };
     this.backdrop = null;
@@ -30,6 +42,7 @@ export class SoftStage {
     this.canvas.width = Math.round(width * this.ratio);
     this.canvas.height = Math.round(height * this.ratio);
     this.stamps.clear();
+    this.crowd.clear();
     this.pictures.clear();
   }
 
@@ -65,12 +78,12 @@ export class SoftStage {
     this.sheets.delete(key);
   }
 
-  drawSheet(key, x, y, width, height, alpha = 1) {
-    if (this.sheets.has(key)) this.laid.push({ key, x: x + this.offset, y, width, height, alpha });
+  drawSheet(key, x, y, width, height, alpha = 1, from = 0, to = 1) {
+    if (this.sheets.has(key)) this.laid.push({ key, x: x + this.offset + width * from, y, width: width * (to - from), height, alpha, from, share: to - from });
   }
 
   tidy() {
-    if (this.pictures.size > 400) this.pictures.clear();
+    makeRoomIn(this.pictures, 400);
   }
 
   picture(key, width, height, paint, detail = this.ratio, place = null) {
@@ -105,7 +118,7 @@ export class SoftStage {
     const key = `${name}|${turn}|${step}|${(sy / sx).toFixed(1)}|${(sz / sx).toFixed(1)}|${color.map((c) => Math.round(c * 24)).join()}`;
     let made = this.stamps.get(key);
     if (!made) {
-      if (this.stamps.size > 1500) this.stamps.clear();
+      makeRoomIn(this.stamps, 1500);
       const size = Math.exp(step / 12);
       made = this.work(this.shapes[name], (turn / TURNS) * Math.PI * 2, [size, (size * sy) / sx, (size * sz) / sx], color);
       made.size = size;
@@ -123,14 +136,14 @@ export class SoftStage {
     const step = Math.round(Math.log(wanted) * 12);
     const shape = `${name}|${pace}|${turn}|${pose}|${step}`;
     const key = `${shape}|${color.map((c) => Math.round(c * 24)).join()}`;
-    let made = this.stamps.get(key);
+    let made = this.crowd.get(key);
     if (!made) {
       const size = Math.exp(step / 12);
-      let plain = this.stamps.get(shape);
+      let plain = this.crowd.get(shape);
       if (!plain) {
-        if (this.stamps.size > 3000) this.stamps.clear();
+        makeRoomIn(this.crowd, 3000);
         plain = this.work(this.shapes[name], (turn / turns) * Math.PI * 2, [size, size, size], [1, 1, 1], { step: (pose + 0.5) / POSES, stride: pace });
-        this.stamps.set(shape, plain);
+        this.crowd.set(shape, plain);
       }
       const canvas = document.createElement('canvas');
       canvas.width = plain.canvas.width;
@@ -143,7 +156,7 @@ export class SoftStage {
       ctx.globalCompositeOperation = 'destination-in';
       ctx.drawImage(plain.canvas, 0, 0);
       made = { ...plain, canvas, size };
-      this.stamps.set(key, made);
+      this.crowd.set(key, made);
     }
     return { made, grow: wanted / made.size, alpha };
   }
@@ -238,9 +251,10 @@ export class SoftStage {
       if (ground) ctx.drawImage(ground, x - 1, y - 1, width + 2, height + 2);
     }
     const seen = this.width / 2 / zoom + HALF * 4;
-    for (const { key, x, y, width, height, alpha } of this.laid) {
+    for (const { key, x, y, width, height, alpha, from, share } of this.laid) {
       ctx.globalAlpha = alpha;
-      if (this.sheets.has(key)) ctx.drawImage(this.sheets.get(key), x, y, width, height);
+      const sheet = this.sheets.get(key);
+      if (sheet) ctx.drawImage(sheet, sheet.width * from, 0, sheet.width * share, sheet.height, x, y, width, height);
     }
     ctx.globalAlpha = 1;
     this.laid.length = 0;

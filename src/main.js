@@ -61,8 +61,13 @@ const renderer = new Renderer($('stage'));
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const world = new World(renderer, { calm: () => calmMotion.matches });
 renderer.onPaint = () => {
-  ahead = behind = null;
+  ahead = null;
   world.resize();
+  // On the way to the next stop, the one that is left behind stands there in its new size as well.
+  if (world.ride && behind) {
+    world.ride.lot = renderer.prepareLot(behind.game.level);
+    behind.motion.view = world.ride.lot;
+  }
 };
 const previewLevel = Number(new URLSearchParams(location.search).get('level')) || 0;
 
@@ -107,41 +112,68 @@ function writeStore() {
 
 const levelCache = new Map();
 let worker = null;
+// The level somebody is waiting for, and the ones the worker is laying out already.
 let awaited = null;
+const asked = new Set();
 try {
   worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   worker.onmessage = ({ data }) => {
     if (data.level) levelCache.set(data.number, data.level);
-    awaited?.(data);
+    for (const key of asked) if (key.startsWith(`${data.number}|`)) asked.delete(key);
+    if (awaited?.number === data.number) awaited.go();
   };
-  worker.onerror = () => (worker = null);
+  worker.onerror = () => {
+    worker = null;
+    awaited?.go();
+  };
 } catch {
   worker = null;
 }
 
 const orderFor = (number) => ({ number, gentle: needsGentle(number, store.met) });
+const isLaidOut = ({ number, gentle }) => levelCache.has(number) && Boolean(levelCache.get(number).gentle) === gentle;
+
+// Has a level laid out beside the game, long before somebody asks for it if possible.
+function layOut(order) {
+  const key = `${order.number}|${order.gentle}`;
+  if (!worker || isLaidOut(order) || asked.has(key)) return;
+  asked.add(key);
+  worker.postMessage(order);
+}
 
 function loadLevel(number) {
   const order = orderFor(number);
-  const ready = levelCache.get(number);
-  const level = ready && Boolean(ready.gentle) === order.gentle ? ready : generateLevel(number, levelSpec(number, order));
+  const level = isLaidOut(order) ? levelCache.get(number) : generateLevel(number, levelSpec(number, order));
   levelCache.clear();
-  worker?.postMessage(orderFor(number + 1));
+  layOut(orderFor(number + 1));
   return level;
 }
 
 // Laying out a level takes a moment, so it is done beside the picture, which goes on moving meanwhile.
-function whenReady(number, run) {
-  const ready = levelCache.get(number);
-  if (!worker || (ready && Boolean(ready.gentle) === orderFor(number).gentle)) return run();
-  const late = setTimeout(() => awaited?.({ number }), 4000);
-  awaited = (data) => {
-    if (data.number !== number) return;
-    clearTimeout(late);
-    awaited = null;
-    run();
+// Whoever waits is told so; should the worker have given up, the level is laid out right here after a while.
+const PATIENCE = 8000;
+const isReady = (number) => !worker || isLaidOut(orderFor(number));
+function whenReady(number, run, { card = false } = {}) {
+  forgetWaiting();
+  if (isReady(number)) return run();
+  const late = setTimeout(() => {
+    const order = orderFor(number);
+    levelCache.set(number, generateLevel(number, levelSpec(number, order)));
+    awaited?.go();
+  }, PATIENCE);
+  awaited = {
+    number, late, card,
+    go() {
+      forgetWaiting();
+      run();
+    },
   };
-  worker.postMessage(orderFor(number));
+  layOut(orderFor(number));
+}
+
+function forgetWaiting() {
+  clearTimeout(awaited?.late);
+  awaited = null;
 }
 
 const screens = createScreens({
@@ -162,7 +194,8 @@ function boardTouched() {
 function showLevelCard(number) {
   const resumable = number === store.number && boardTouched();
   const best = store.stars[number] ?? 0;
-  const start = { label: resumable ? '從頭挑戰' : '開始挑戰', primary: !resumable, run: () => startLevel(number) };
+  if (!resumable) layOut(orderFor(number));
+  const start = { label: resumable ? '從頭挑戰' : '開始挑戰', primary: !resumable, needs: number, run: () => startLevel(number) };
   openDialog({
     title: `第 ${number} 關`,
     body: `${TIERS[tierOf(number)]}・${best ? `最佳紀錄 ${starText(best)}` : '還沒有星星'}${!resumable && boardTouched() ? `\n第 ${store.number} 關玩到一半的進度不會保留` : ''}`,
@@ -190,6 +223,8 @@ function playLast() {
   const number = game.level.number - 1;
   const go = () => {
     world.go('field', { passing: true });
+    // Only seen if the level takes longer than the way down.
+    world.notice = { number, t: -250 };
     wake();
     let waiting = 2;
     const oneReady = () => {
@@ -271,7 +306,7 @@ function resumeSavedBoard() {
   } catch {
     return false;
   }
-  worker?.postMessage(orderFor(store.number + 1));
+  layOut(orderFor(store.number + 1));
   return true;
 }
 
@@ -323,7 +358,7 @@ function lookAhead(now = false) {
   if (!level || Boolean(level.gentle) !== order.gentle) {
     if (worker && !game.isWon() && !scene.askedAhead) {
       scene.askedAhead = true;
-      if (level) worker.postMessage(order);
+      layOut(order);
     }
     if (worker && !game.isWon()) return;
     level = generateLevel(number, levelSpec(number, order));
@@ -485,17 +520,25 @@ function openDialog({ title, body, actions, mood = '', showGoals = false, goals,
   $('dialog-title').textContent = title;
   $('dialog-body').textContent = body;
   $('dialog-actions').replaceChildren(
-    ...actions.map(({ label, run, primary }) => {
+    ...actions.map(({ label, run, primary, needs }) => {
       const button = document.createElement('button');
       button.textContent = label;
       button.className = primary ? 'primary' : '';
       button.onclick = () => {
+        // The board stays open until the level is there; closing it calls the whole thing off.
+        if (needs && !isReady(needs)) {
+          if (awaited?.card && awaited.number === needs) return undefined;
+          button.textContent = '準備中…';
+          return whenReady(needs, button.onclick, { card: true });
+        }
         closeDialog();
         run?.();
       };
       return button;
     }),
   );
+  if (awaited?.card) forgetWaiting();
+  document.body.dataset.board = 'open';
   $('overlay').hidden = false;
   $('overlay').classList.remove('leaving');
   clearTimeout(leavingTimer);
@@ -527,6 +570,8 @@ function toggleButton({ label, icon, on, run }) {
 function closeDialog() {
   if (!dialogOpen) return;
   dialogOpen = false;
+  if (awaited?.card) forgetWaiting();
+  delete document.body.dataset.board;
   world.leanTo = 0;
   $('overlay').classList.add('leaving');
   clearTimeout(leavingTimer);
@@ -700,6 +745,7 @@ const tools = {
 
 function finishTool() {
   setPicking(false);
+  $('tip').hidden = true;
   scene.settled = false;
   scene.hintCar = -1;
   store.boosters += 1;
@@ -993,7 +1039,13 @@ function update(dt) {
     save();
   }
   // The ring keeps turning when nobody on it can board any more, so the queue button draws attention instead.
-  $('sort').classList.toggle('needed', calm && game.isStuck() && game.hasParked());
+  const needed = calm && game.isStuck() && game.hasParked();
+  $('sort').classList.toggle('needed', needed);
+  // The first time that happens somebody may not know what the button does.
+  if (needed && !store.seen.stuck) {
+    store.seen.stuck = true;
+    showTip('卡住了？按下面發亮的「乘客排序」，讓停好的車先載人');
+  }
   // The way to the next level begins the moment the last bus stands on the road.
   if (game.isWon() && !scene.movers.length && !scene.walkers.length && scene.leaving.every(({ t }) => t >= LEAVE_TIME)) setOff();
 }
@@ -1016,15 +1068,17 @@ function setOff() {
   const impatient = Boolean(scene.hold);
   behind = scene;
   behind.hold = null;
+  behind.motion.view = lot;
   world.startRide({ old: scene, lot, bus, stars, number });
   if (impatient) world.hurry();
   scene = ahead.scene;
   game = scene.game;
   renderer.adopt(ahead.lot);
   renderer.motion = scene.motion;
+  scene.motion.view = renderer;
   ahead = null;
   levelCache.clear();
-  worker?.postMessage(orderNext(number + 2));
+  layOut(orderNext(number + 2));
   $('sort').classList.remove('needed');
   $('tip').hidden = true;
   sounds.win();
@@ -1122,6 +1176,7 @@ const svgIcon = (inner) => `<svg viewBox="0 0 24 24" aria-hidden="true">${inner}
 
 function openMenu() {
   const stars = starsFor(store.boosters);
+  if (game.level.number > 1) layOut(orderFor(game.level.number - 1));
   openDialog({
     mood: 'menu',
     title: '設定',
@@ -1205,7 +1260,10 @@ function placePages() {
     const page = $(id);
     const { x, y, veil } = world.away(place);
     const seen = Math.abs(x) < renderer.width - 1 && Math.abs(y) < renderer.height - 1 && (world.at === place || Boolean(world.trip)) && !(world.passing && place === 'field');
-    if (page.hidden === seen) page.hidden = !seen;
+    if (page.hidden === seen) {
+      page.hidden = !seen;
+      if (seen && place === 'field') world.pageEnd = ($('jump').getBoundingClientRect().bottom - page.getBoundingClientRect().top) / view.zoom;
+    }
     if (!seen) continue;
     const lean = place === 'home' ? world.lean : 0;
     page.style.transform = x || y || lean ? `translate3d(${(x * view.zoom).toFixed(1)}px, ${((y - lean) * view.zoom).toFixed(1)}px, 0)` : '';
@@ -1217,6 +1275,8 @@ addEventListener('pointerdown', () => {
   world.touch();
   wake();
 }, { capture: true });
+// Phones only let sound start as a finger is lifted, so the very first touch anywhere has to do.
+for (const name of ['pointerup', 'touchend', 'click']) addEventListener(name, unlockAudio, { capture: true, passive: true });
 $('stage').addEventListener('pointerdown', (event) => {
   unlockAudio();
   // A second finger ends the hurry, whatever it touches.
@@ -1232,7 +1292,7 @@ $('stage').addEventListener('pointerdown', (event) => {
   if (id >= 0) tapCar(id);
   else if (renderer.spareSlotAt(game, x, y)) tools['add-slot']();
   else if (scene.picking) setPicking(false);
-  else if (event.isPrimary !== false && !world.riding && !world.trip && !renderer.bayAt(game, x, y)) scene.hold = { pointer: event.pointerId, x, y, age: 0 };
+  else if (event.isPrimary !== false && !world.riding && !world.trip && !renderer.bayAt(game, x, y) && !renderer.tunnelAt(x, y)) scene.hold = { pointer: event.pointerId, x, y, age: 0 };
 });
 addEventListener('pointermove', (event) => {
   const hold = scene?.hold;

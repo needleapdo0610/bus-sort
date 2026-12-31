@@ -170,16 +170,20 @@ export class Renderer {
     const key = `lot${(this.sheetCount = (this.sheetCount ?? 0) + 1)}`;
     const rest = inStrips(stage, stage.openSheet(key, across, down), across, down, (ctx) => {
       ctx.scale(across / w, down / h);
+      ctx.save();
       ctx.translate(-left, -top);
-      paintLot(ctx, { ...lot, split, theme, yardBottom });
-      if (!over) return;
+      paintLot(ctx, { ...lot, split, theme, yardBottom, height });
+      ctx.restore();
+      // Counted from the corner of the sheet: both sides, and the bottom, where the open ground goes on.
       ctx.globalCompositeOperation = 'destination-out';
-      for (const [edge, end] of [[0, left], [width, width + over]]) {
-        const fade = ctx.createLinearGradient(edge, 0, end, 0);
+      const low = level.lot.kind === 'streets' ? 46 * u : 0;
+      for (const [x0, y0, x1, y1, ...box] of [[over, 0, 0, 0, 0, 0, over, h], [w - over, 0, w, 0, w - over, 0, over, h], [0, h - low, 0, h, 0, h - low, w, low]]) {
+        if (!box[2] || !box[3]) continue;
+        const fade = ctx.createLinearGradient(x0, y0, x1, y1);
         fade.addColorStop(0, 'rgba(0,0,0,0)');
         fade.addColorStop(1, '#000');
         ctx.fillStyle = fade;
-        ctx.fillRect(Math.min(edge, end), top, over, h);
+        ctx.fillRect(...box);
       }
     });
     this.sheets.set(level, { key, x: left, y: top, w, h, rest });
@@ -192,13 +196,17 @@ export class Renderer {
   }
 
   // Draws a car park with everything that stands on it, `x` and `y` away from its place. `lot` comes from `prepareLot`;
-  // without one it is the car park being played.
-  drawCarPark(scene, { lot = null, x = 0, y = 0, alpha = 1 } = {}) {
+  // without one it is the car park being played. `brink` is how much shows of what reaches past its left edge.
+  drawCarPark(scene, { lot = null, x = 0, y = 0, alpha = 1, brink = 1 } = {}) {
     const now = lot ?? this;
     const { level, motion, scale, originX, originY } = this;
     Object.assign(this, { level: now.level, motion: scene.motion ?? null, scale: now.scale, originX: now.originX + x, originY: now.originY + y });
     const sheet = this.sheets?.get(this.level);
-    if (sheet) this.stage.drawSheet(sheet.key, sheet.x + x, sheet.y + y, sheet.w, sheet.h, alpha);
+    if (sheet) {
+      const cut = brink < 1 ? Math.max(0, -sheet.x / sheet.w) : 0;
+      if (cut && brink > 0) this.stage.drawSheet(sheet.key, sheet.x + x, sheet.y + y, sheet.w, sheet.h, alpha * brink, 0, cut);
+      this.stage.drawSheet(sheet.key, sheet.x + x, sheet.y + y, sheet.w, sheet.h, alpha, cut, 1);
+    }
     this.drawVehicles(scene);
     Object.assign(this, { level, motion, scale, originX, originY });
   }
@@ -528,8 +536,10 @@ export class Renderer {
     }
   }
 
-  drawTag(x, y, seats, color, grow = 1) {
+  // With more than eight bays open they stand so close that the tags have to get a little smaller.
+  drawTag(x, y, seats, color, count, bounce = 1) {
     const { u, stage } = this;
+    const grow = bounce * Math.min(1, (1.22 * SLOT_COLUMNS) / Math.max(SLOT_COLUMNS, count));
     stage.drawPicture('top', stage.picture(`tag|${color}`, 50 * u, 32 * u, (ctx) => paintTag(ctx, PALETTE[color], u)), x, y, { scaleX: grow });
     // Digit by digit, so that a new number needs no new picture: all the edges first, then what lies on them.
     const digits = [...String(seats)];
@@ -673,7 +683,7 @@ export class Renderer {
   }
 
   // One whole stop: the ring with its people, the bays and the car park, `x` away from its place. `lot` as for `drawCarPark`.
-  drawStation(scene, { lot = null, x = 0 } = {}) {
+  drawStation(scene, { lot = null, x = 0, brink = 1 } = {}) {
     const { stage, u } = this;
     stage.offset = x;
     const { game } = scene;
@@ -683,7 +693,7 @@ export class Renderer {
 
     this.drawSlots(count);
     this.drawCrowd(scene.crowd);
-    this.drawCarPark(scene, { lot });
+    this.drawCarPark(scene, { lot, brink });
 
     const bounceOf = (id) => scene.settles.get(id) ?? null;
     const parkedAt = (id, slot) => {
@@ -697,13 +707,13 @@ export class Renderer {
       if (id < 0 || game.status[id] !== STATUS.PARKED) return;
       const { pose, grow } = parkedAt(id, slot);
       this.drawCar(level.cars[id].type, look(id), pose, { arrow: false, grow });
-      this.drawTag(pose.x + 7 * u, tagY, game.seatsLeft(id) + (scene.boarding.get(id) ?? 0), game.colors[id], 1 + (grow - 1) * 1.6);
+      this.drawTag(pose.x + 7 * u, tagY, game.seatsLeft(id) + (scene.boarding.get(id) ?? 0), game.colors[id], count, 1 + (grow - 1) * 1.6);
     });
     for (const { id, slot, pose, squash = 1, grow = 1 } of scene.leaving) {
       const seats = scene.boarding.get(id) ?? 0;
       const bounce = seats ? parkedAt(id, slot).grow : grow;
       this.drawCar(level.cars[id].type, look(id), pose, { arrow: false, grow: bounce, squash });
-      if (seats) this.drawTag(pose.x + 7 * u, tagY, seats, game.colors[id], 1 + (bounce - 1) * 1.6);
+      if (seats) this.drawTag(pose.x + 7 * u, tagY, seats, game.colors[id], count, 1 + (bounce - 1) * 1.6);
     }
     for (const mover of scene.movers) this.drawCar(level.cars[mover.id].type, look(mover.id), mover.pose, { arrow: mover.arrow !== false, tilt: mover.tilt ?? 0 });
 
@@ -757,6 +767,14 @@ export class Renderer {
       stage.drawPicture('top', glow, x, y, { scaleX: (0.55 + 0.45 * come + 0.05 * breath) * u, alpha: (0.72 + 0.13 * breath) * come });
     }
     stage.offset = 0;
+  }
+
+  // Whether a spot belongs to one of the tunnels at the ends of a belt. A bus that is on its way in there is out of reach.
+  tunnelAt(x, y) {
+    const { level, scale } = this;
+    const at = (x - this.originX) / scale;
+    const down = (y - this.originY) / scale / GROUND;
+    return (level.lot?.belts ?? (level.belt ? [level.belt] : [])).some((belt) => Math.abs(at) > belt.reach - 4 && Math.abs(at) < belt.outer + 2 && Math.abs(down + 3 - belt.y) < BELT.height / 2 + 5);
   }
 
   carAt(game, x, y, beltTime = 0) {

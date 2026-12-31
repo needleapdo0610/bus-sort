@@ -56,20 +56,31 @@ export class World {
     this.number = 1;
   }
 
-  // After every change of the screen's size or of the colours.
+  // After every change of the screen's size or of the colours. A camera that is on its way goes on from the same place of
+  // the new picture.
   resize() {
-    const { width, u, split } = this.renderer;
+    const { width, height, u, split, ring } = this.renderer;
+    const { was } = this;
     this.long = Math.round(split ? 700 * u : Math.max(560 * u, width));
     this.way = width + this.long;
+    this.was = { width, height, u, long: this.long, way: this.way, cx: ring.cx };
     const kept = [...this.streets.keys()];
     this.streets.clear();
     this.hasField = false;
     for (const number of kept) this.prepareStreet(number);
-    this.ride = this.trip = this.coach = null;
     if (this.at !== 'station') this.prepareField();
-    this.camera = this.spot(this.at);
-    // Whoever waits for the camera to get there still hears of it.
-    if (this.whenThere) this.trip = { from: this.camera, to: this.camera, t: 0, time: 1 };
+    const { ride, trip } = this;
+    if (ride) {
+      const grown = u / was.u;
+      ride.bus.pose.scale *= grown;
+      ride.from = { x: (ride.from.x + was.way - was.cx) * grown + ring.cx - this.way, y: ride.from.y * grown };
+    }
+    const moved = ({ x, y, zoom }) => ({ x: width / 2 + ((x - was.width / 2) / was.long) * this.long, y: height / 2 + ((y - was.height / 2) / was.height) * height, zoom });
+    if (this.fieldX !== undefined) this.fieldX = moved({ x: this.fieldX, y: 0 }).x;
+    if (trip) {
+      this.camera = moved(this.camera);
+      Object.assign(trip, { from: moved(trip.from), to: this.spot(this.at) });
+    } else this.camera = this.riding ? (ride.calm ? this.calmCamera(ride) : this.rideCamera(ride.t)) : this.spot(this.at);
   }
 
   // Paints the stretch of road that leads to a level. Two are kept: the one behind and the one ahead.
@@ -118,6 +129,7 @@ export class World {
     this.at = place;
     this.trip = null;
     this.camera = this.spot(place);
+    this.touch();
   }
 
   prepare(place) {
@@ -131,6 +143,7 @@ export class World {
   // Travels to another place of the world. `passing` through the open ground, the page with the levels stays away.
   go(place, { passing = false } = {}) {
     this.passing = passing || (this.passing && place === 'station' && this.at === 'field');
+    if (!this.passing) this.notice = null;
     if (this.at === place) return;
     this.prepare(place);
     const from = { ...this.camera };
@@ -153,7 +166,7 @@ export class World {
   }
 
   get busy() {
-    return Boolean(this.trip || this.ride || Math.abs(this.leanTo - this.lean) > 0.5 || (this.at === 'home' && this.awake > 0));
+    return Boolean(this.trip || this.ride || this.notice || Math.abs(this.leanTo - this.lean) > 0.5 || (this.at === 'home' && this.awake > 0));
   }
 
   // Whether the camera is following the last bus.
@@ -221,6 +234,7 @@ export class World {
       this.camera = { x: mix(trip.from.x, trip.to.x, go), y: mix(trip.from.y, trip.to.y, go), zoom: mix(trip.from.zoom, trip.to.zoom, go) };
       if (share >= 1) {
         this.trip = null;
+        if (this.at !== 'field') this.notice = null;
         this.camera = this.spot(this.at);
         const there = this.whenThere;
         this.whenThere = null;
@@ -228,6 +242,7 @@ export class World {
       }
     }
     if (this.coach?.t > 2600) this.coach = null;
+    if (this.notice && !this.trip) this.notice.t += dt;
   }
 
   calmCamera({ t }) {
@@ -310,10 +325,14 @@ export class World {
       ground.push({ name: 'field', x: camera.x - width / 2, y: height, width, height });
     }
     stage.scenery = ground;
-    if (bottom > height + 0.5 && !renderer.split) this.drawWaiting();
+    if (bottom > height + 0.5) {
+      if (!renderer.split) this.drawWaiting();
+      if (this.notice?.t > 0) this.drawNotice(this.notice);
+    }
     if (above) {
       if (ride && left < -long) renderer.drawStation(ride.old, { lot: ride.lot, x: -way });
-      if (right > 0) renderer.drawStation(scene);
+      // Where streets run on past the edge of the stop, nothing of them may show from the title beside it.
+      if (right > 0) renderer.drawStation(scene, { brink: smooth(clamp(right / (240 * renderer.u))) });
       if (left < 0 && street) this.drawStreet(street, left, right);
       if (ride) this.drawRide(ride);
       else this.drawCoach();
@@ -381,14 +400,26 @@ export class World {
     const { renderer } = this;
     const { u, stage, width, height } = renderer;
     const y = height * 2 - 80 * u;
+    if (y - 46 * u < height + (this.pageEnd ?? 0)) return;
     const middle = this.camera.x;
     for (let i = -8; i <= 8; i++) {
       const x = middle + i * 84 * u;
       if (Math.abs(x - middle) > width / 2 + 50 * u || i % 3 === 0) continue;
       const type = ['m', 's', 'm', 'l'][(i + 8) % 4];
       const size = 4.9 * u;
-      renderer.shadow(x + 2 * u, y + 4 * u, CAR_TYPES[type].width * size * 1.3, CAR_TYPES[type].length * size * 1.15, 0, 0.5);
+      renderer.shadow(x + 2 * u, y + 4 * u, CAR_TYPES[type].width * size * 1.3, CAR_TYPES[type].length * size * 1.15, Math.PI / 2, 0.5);
       stage.drawShape(type, x, y + 6 * u, 0, -Math.PI / 2, size, size, size, rgbOf(PALETTE[CROWD[(i + 8) % CROWD.length]].bus));
+    }
+  }
+
+  // On the open ground, while a level that takes longer than the way there is still being laid out.
+  drawNotice({ number, t }) {
+    const { stage, u, height } = this.renderer;
+    const [x, y, size] = [this.camera.x, height * 1.5 - 40 * u, 1.5 * u * (this.calm() ? 1 : spring(clamp(t / 330)))];
+    stage.drawPicture('top', this.sign(number, '準備中'), x, y, { scaleX: size });
+    for (let i = 0; i < 3; i++) {
+      const beat = this.calm() ? 0.5 : 0.5 + 0.5 * Math.sin((t / 900 - i * 0.16) * Math.PI * 2);
+      stage.drawPicture('top', this.paper('#ffd23f', true), x + (i - 1) * 21 * size, y + 8 * size, { scaleX: size * (0.8 + 0.7 * beat), alpha: 0.55 + 0.45 * beat });
     }
   }
 
@@ -401,7 +432,7 @@ export class World {
     const at = this.onRoad(start + (t < 1500 ? 0.0009 * u * t * t : (0.0009 * 1500 * 1500 + 2.7 * (t - 1500)) * u));
     if (at.x > renderer.width + 90 * u) return;
     const size = 5.6 * u;
-    renderer.shadow(at.x, at.y + 3 * u, CAR_TYPES.l.length * size * 1.1, 6.6 * size * 1.25, at.heading, 0.6);
+    renderer.shadow(at.x, at.y + 7 * u, 6.6 * size * 1.45, CAR_TYPES.l.length * size * 1.12, at.heading, 0.6);
     stage.drawShape('l', at.x, at.y + 6 * u, 0, at.heading, size, size, size * (1 + 0.012 * Math.sin(time / 90) * (this.awake > 0 ? 1 : 0)), rgbOf(PALETTE[2].bus));
     if (t > 0) this.smoke(at, CAR_TYPES.l.length * size, t);
   }
@@ -480,10 +511,11 @@ export class World {
     return stage.picture(`letter${i}`, letter.wide + 40, 146, (ctx) => paintLetter(ctx, letter, 1), Math.min(3, Math.max(1.5, ratio * u * 1.7)));
   }
 
-  // The sign beside the road names the next stop; ten small lamps below count up to the next big one.
-  sign(number) {
+  // The sign beside the road names the next stop; ten small lamps below count up to the next big one. With words of its own
+  // above the number the lamps stay away.
+  sign(number, words = '') {
     const lit = (number - 1) % 10;
-    return this.renderer.stage.picture(`sign${number}`, 170, 190, (ctx) => {
+    return this.renderer.stage.picture(`sign${number}${words}`, 170, 190, (ctx) => {
       const slab = (x, y, w, h, r, style) => {
         ctx.beginPath();
         ctx.roundRect(x, y, w, h, r);
@@ -503,17 +535,17 @@ export class World {
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#cfe4ff';
       ctx.font = '800 21px ui-rounded, "PingFang TC", "Noto Sans TC", system-ui, sans-serif';
-      ctx.fillText('下一站', 0, -62);
+      ctx.fillText(words || '下一站', 0, -62);
       ctx.fillStyle = '#fff';
       ctx.font = `900 ${number > 999 ? 40 : 50}px ui-rounded, "Arial Rounded MT Bold", system-ui, sans-serif`;
       ctx.fillText(String(number), 0, -25);
-      for (let i = 0; i < 10; i++) {
+      if (!words) for (let i = 0; i < 10; i++) {
         ctx.beginPath();
         ctx.arc(-54 + i * 12, 8, i === 9 ? 5.4 : 3.9, 0, Math.PI * 2);
         ctx.fillStyle = i < lit ? '#ffd23f' : 'rgba(255,255,255,.34)';
         ctx.fill();
       }
-    }, 2, 'sign');
+    }, 2, words ? 'notice' : 'sign');
   }
 
   // Under the letters on every tenth level.
@@ -618,7 +650,7 @@ export class World {
     if (at.x < width + 90 * u && at.y < height + 90 * u) {
       const settle = clamp(t / 260);
       const y = mix(ride.from.y, at.y, settle);
-      renderer.shadow(at.x, y + 3 * u, spec.length * size * 1.1, spec.width * size * 1.25, at.heading, 0.6);
+      renderer.shadow(at.x, y + 7 * u, spec.width * size * 1.45, spec.length * size * 1.12, at.heading, 0.6);
       stage.drawShape(bus.type, at.x, y, 0, at.heading, size, size, size * (1 + Math.sin(t / 70) * 0.012), rgbOf(PALETTE[bus.color].bus), { tilt: -0.05 * (1 - clamp(t / 500)) * settle });
       this.smoke({ ...at, y }, spec.length * size, t);
     }

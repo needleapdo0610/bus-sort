@@ -4,7 +4,7 @@ import { lookOf } from './backdrop.js';
 
 const PADS = {
   light: { pad: ['#98a1ba', '#a4adc4'], road: ['#74748f', '#82819e'], line: 'rgba(255,255,255,.62)', plate: ['#dfe6f1', '#b9c4d8'], plateEdge: '#5b62a8', stripe: '#c9d3e4', pit: '#3a3d63', garden: ['#9fd64a', '#6fae2a'] },
-  dark: { pad: ['#3a4262', '#414a6c'], road: ['#2b2c46', '#33344f'], line: 'rgba(200,210,255,.4)', plate: ['#66708f', '#4c5675'], plateEdge: '#363b78', stripe: '#59637f', pit: '#14162c', garden: ['#4f7a2a', '#365a1c'] },
+  dark: { pad: ['#3a4262', '#414a6c'], road: ['#2b2c46', '#33344f'], street: ['#1b1c30', '#222338'], line: 'rgba(200,210,255,.4)', plate: ['#66708f', '#4c5675'], plateEdge: '#363b78', stripe: '#59637f', pit: '#14162c', garden: ['#4f7a2a', '#365a1c'] },
 };
 
 const trace = (ctx, points, close = true) => {
@@ -114,24 +114,24 @@ export function paintLot(ctx, view) {
   if (lot.kind === 'streets') {
     const top = ((view.split ? 0 : view.yardBottom + 6 * u) - originY) / GROUND / scale;
     const half = lot.street / 2;
-    const b = Math.max(...lot.pads.map((p) => p[3]));
     const far = 200;
-    // Streets run out of the car park on every side; the one going up meets the road.
+    // Streets run out of the picture on every side; the one going up meets the road.
+    const b = (view.height - originY) / GROUND / scale;
     ctx.save();
     ctx.beginPath();
     ctx.rect(-far * scale, top * scale, far * 2 * scale, 400 * scale);
     ctx.clip();
-    const roads = (c) => { for (const x of lot.xs) c.rect((x - half) * scale, (top - 5) * scale, half * 2 * scale, (b + 6 - top + 5) * scale); for (const y of lot.ys) c.rect(-far * scale, (y - half) * scale, far * 2 * scale, half * 2 * scale); };
+    const roads = (c) => { for (const x of lot.xs) c.rect((x - half) * scale, (top - 5) * scale, half * 2 * scale, (b - top + 5) * scale); for (const y of lot.ys) c.rect(-far * scale, (y - half) * scale, far * 2 * scale, half * 2 * scale); };
     ctx.beginPath();
     roads(ctx);
-    ctx.fillStyle = shade(tint.road, -60, 60);
+    ctx.fillStyle = shade(tint.street ?? tint.road, -60, 60);
     ctx.fill();
     ctx.setLineDash([3.4 * scale, 3 * scale]);
     ctx.strokeStyle = tint.line;
     ctx.lineWidth = 0.7 * scale;
     ctx.beginPath();
     const clear = half + 1;
-    for (const x of lot.xs) for (const [from, to] of [[top, lot.ys[0] - clear], ...lot.ys.map((y, i) => [y + clear, (lot.ys[i + 1] ?? b + 6 + clear) - clear])]) { ctx.moveTo(x * scale, from * scale); ctx.lineTo(x * scale, to * scale); }
+    for (const x of lot.xs) for (const [from, to] of [[top, lot.ys[0] - clear], ...lot.ys.map((y, i) => [y + clear, (lot.ys[i + 1] ?? b + clear) - clear])]) { ctx.moveTo(x * scale, from * scale); ctx.lineTo(x * scale, to * scale); }
     for (const y of lot.ys) for (const side of [-1, 1]) { ctx.moveTo(side * clear * scale, y * scale); ctx.lineTo(side * far * scale, y * scale); }
     ctx.stroke();
     ctx.setLineDash([]);
@@ -171,6 +171,11 @@ export function paintLot(ctx, view) {
       ctx.lineWidth = wide * scale;
       ctx.stroke();
     }
+    // The end the last bus came from is closed; the other one leads out.
+    const [[ex, ey], [bx, by]] = [lane.at(-1), lane.at(-2)];
+    const half = (5.2 * scale) / Math.hypot(ex - bx, ey - by);
+    kerb(ctx, (c) => { c.moveTo(ex - (ey - by) * half, ey + (ex - bx) * half); c.lineTo(ex + (ey - by) * half, ey - (ex - bx) * half); }, look, scale, u, 4);
+    ctx.lineCap = 'butt';
     ctx.setLineDash([2.4 * scale, 3.4 * scale]);
     ctx.beginPath();
     trace(ctx, lane, false);
