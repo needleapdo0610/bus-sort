@@ -205,6 +205,8 @@ function placeCars(rng, spec, { areas, belt }, garages, count) {
   areas.forEach((area, index) => {
     const taken = fixed.slice();
     if (index === 0 && lane !== null) taken.push({ left: lane - CAR_WIDTH / 2 - 1, right: lane + CAR_WIDTH / 2 + 1, top: -999, bottom: 999 });
+    // The tunnels stand up tall and would hide the lower part of a bus right behind them.
+    if (index === 0 && belt) for (const side of [-1, 1]) taken.push({ left: side < 0 ? -99 : belt.reach - 6, right: side < 0 ? 6 - belt.reach : 99, top: area.bottom - 3, bottom: 999 });
     const target = index === areas.length - 1 ? count - cars.length : Math.round(count * area.share);
     const spanX = (area.right - area.left) / 2;
     const spanY = area.home ? area.bottom - area.top : (area.bottom - area.top) / 2;
@@ -235,7 +237,10 @@ function placeCars(rng, spec, { areas, belt }, garages, count) {
           consider(lane + CAR_WIDTH / 2 + 1.5, start, w, h, upright);
         }
         for (const t of taken) {
-          if (t.bottom > 900) continue;
+          if (t.bottom > 900) {
+            if (t.top > -900) for (const x of [t.left, t.right - w]) consider(x, t.top - ROW_GAP - h, w, h, upright);
+            continue;
+          }
           for (const top of [t.top, t.bottom - h, (t.top + t.bottom - h) / 2]) {
             consider(t.right + GAP, top, w, h, upright);
             consider(t.left - GAP - w, top, w, h, upright);

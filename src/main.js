@@ -205,7 +205,7 @@ const between = (low, value, high) => Math.min(high, Math.max(low, value));
 function measureScreen() {
   const width = innerWidth;
   const height = document.body.clientHeight;
-  const wide = width > 560 && width / height >= WIDE_ASPECT;
+  const wide = width >= 480 && width / height >= WIDE_ASPECT;
   const column = between(300, Math.min(width * 0.46, height * 0.8), 900);
   const zoom = wide ? 1 : Math.max(1, Math.min(width / 480, height / 800));
   const split = wide ? width - column : 0;
