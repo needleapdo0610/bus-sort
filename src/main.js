@@ -1011,11 +1011,12 @@ $('restart').addEventListener('click', () => {
 });
 addEventListener('resize', () => {
   if (!scene) return;
+  // Buses on the move finish their drive on the new layout, from where they set off: a lane or a belt may have carried them on.
+  const starts = scene.movers.map(({ from }) => renderer.lotPlace(from));
   layout();
-  // Buses on the move finish their drive on the new layout.
-  for (const mover of scene?.movers ?? []) {
+  for (const [i, mover] of scene.movers.entries()) {
     const share = mover.travelled / mover.total;
-    mover.from = renderer.lotPose(game.level.cars[mover.id]);
+    mover.from = renderer.lotPose(starts[i]);
     planRoute(mover);
     mover.travelled = mover.total * share;
   }

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { LANES, RING_ROWS } from '../src/engine.js';
+import { Game, LANES, RING_ROWS, STATUS } from '../src/engine.js';
 import { generateLevel, lotBounds } from '../src/generator.js';
 import { GROUND } from '../src/gl.js';
+import { LotMotion } from '../src/lotmotion.js';
 
 globalThis.window ??= { devicePixelRatio: 1 };
 const { Renderer, unitFor } = await import('../src/render.js');
@@ -81,4 +82,26 @@ test('a bus keeps to its place on the belt and is only reachable outside the tun
     assert.equal(inside, Math.abs(x) > level.belt.reach - 2.64);
   }
   assert.ok(seen > 50 && seen < 200);
+});
+
+test('buses that rolled forward in their lanes still answer at their new places after a resize or a new theme', () => {
+  const level = generateLevel(22);
+  const game = new Game(level);
+  const size = { width: 390, height: 844 };
+  const view = arrange(size, level);
+  view.motion = new LotMotion(game, view);
+  for (let i = 0; i < 2; i++) {
+    game.dispatch(level.cars.findIndex((car, id) => car.lane === 2 && game.status[id] === STATUS.LOT));
+    for (let time = 0; time < 3000; time += 16) view.motion.update(16);
+  }
+  const rolled = level.cars.flatMap((car, id) => (game.status[id] === STATUS.LOT ? [id] : []));
+  assert.ok(rolled.some((id) => Math.abs(view.motion.placeOf(id).y - level.cars[id].y) > 5), 'nobody rolled forward');
+  // The same size again is what a change of theme does.
+  for (const next of [size, { width: 844, height: 390, split: 532 }, { width: 360, height: 640 }, size]) {
+    view.layout({ bottom: next.split ? next.height : next.height - 142 * unitFor(next.width, next.height, 0), ...next }, level);
+    for (const id of rolled) {
+      const { x, y } = view.motion.placeOf(id);
+      assert.equal(view.carAt(game, view.originX + x * view.scale, view.originY + y * view.scale * GROUND - 1.9 * view.scale, 0), id, `bus ${id} on ${next.width}x${next.height}`);
+    }
+  }
 });
