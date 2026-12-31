@@ -2,6 +2,7 @@ import { BASE_SLOTS, Game, MAX_SLOTS, STATUS, adoptOldBoard, isUntouched } from 
 import { TIERS, generateLevel, levelSpec, tierOf } from './generator.js';
 import { kindIn, kindOf, needsGentle } from './schedule.js';
 import { LotMotion } from './lotmotion.js';
+import { roadAhead, waysOut } from './lots.js';
 import { CAR_TYPES, carBox, exitCorridor, freeDistance, garageBox, overlaps } from './geometry.js';
 import { shuffleCarColors } from './bots.js';
 import { createRng } from './rng.js';
@@ -416,7 +417,7 @@ function sendCar(id, airlift, byItself = false) {
 function sendOff(id, slot, airlift, from = renderer.carPose(id, scene.beltTime)) {
   scene.nudges.delete(id);
   scene.bumps = scene.bumps.filter((b) => b.id !== id);
-  const mover = { id, airlift, slot, from: { ...from }, slotCount: 0, travelled: 0, age: 0, smoked: 0, arrow: false, pose: { ...from } };
+  const mover = { id, airlift, slot, from: { ...from, way: scene.motion.wayOut(id) }, slotCount: 0, travelled: 0, age: 0, smoked: 0, arrow: false, pose: { ...from } };
   planRoute(mover);
   scene.movers.push(mover);
 }
@@ -439,17 +440,21 @@ function refuse(id, reason) {
   const here = renderer.placeOf(id, scene.beltTime);
   const others = game.level.cars.flatMap((other, i) => (i !== id && !other.belt && game.status[i] === STATUS.LOT ? [carBox(renderer.placeOf(i))] : []));
   others.push(...game.level.garages.map((g) => garageBox(g)));
-  const gap = reason !== 'blocked' ? 1 : freeDistance(here, others);
+  const gap = reason !== 'blocked' ? 1 : Math.min(freeDistance(here, others), car.round ? roadAhead(car) : Infinity);
   scene.bumps = scene.bumps.filter((b) => b.id !== id);
   const reach = Math.max(3, Math.min(gap, 60) * renderer.scale);
   scene.bumps.push({ id, reach, t: 0 });
   if (reason === 'blocked' && !calmMotion.matches) {
-    const hit = firstBlocker(here, isCarried(car) ? obstaclesOf(here).cars : car.blockers);
-    if (hit >= 0) {
-      const heading = (here.angle * Math.PI) / 180;
+    const shove = (hit, { angle }) => {
+      if (hit < 0) return;
+      const heading = (angle * Math.PI) / 180;
       scene.shoves = scene.shoves.filter((s) => s.id !== hit);
       scene.shoves.push({ id: hit, dx: Math.cos(heading), dy: Math.sin(heading), t: 0, delay: Math.min(420, 180 + reach) / 2 });
-    }
+    };
+    const hit = firstBlocker(here, isCarried(car) ? obstaclesOf(here).cars : car.blockers);
+    // At the flower bed with every way out taken, the bus nearest to the road in each of them stirs.
+    if (hit < 0 && car.round) waysOut().forEach((way, i) => shove(firstBlocker(way, game.level.lot.round.ways[i].filter((other) => other !== id)), way));
+    else shove(hit, here);
   }
   sounds.bump();
   wake();

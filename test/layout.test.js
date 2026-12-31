@@ -4,6 +4,7 @@ import { Game, LANES, RING_ROWS, STATUS } from '../src/engine.js';
 import { generateLevel, lotBounds } from '../src/generator.js';
 import { GROUND } from '../src/gl.js';
 import { LotMotion } from '../src/lotmotion.js';
+import { wayRound } from '../src/lots.js';
 
 globalThis.window ??= { devicePixelRatio: 1 };
 const { Renderer, unitFor } = await import('../src/render.js');
@@ -82,6 +83,24 @@ test('a bus keeps to its place on the belt and is only reachable outside the tun
     assert.equal(inside, Math.abs(x) > level.belt.reach - 2.64);
   }
   assert.ok(seen > 50 && seen < 200);
+});
+
+test('the way round the flower bed goes round to the left and never over the flowers', () => {
+  const { middle } = generateLevel(16).lot.round;
+  const starts = [[-9, -25, 90], [4, -25, 90], [9, 25, 270], [-25, 9, 0], [25, -9, 180], [25, 4, 180]];
+  for (const [x, y, angle] of starts) {
+    for (const out of [0, 1, 2, 3]) {
+      const way = wayRound({ x, y, angle }, [out]);
+      assert.equal(way.angle, out * 90);
+      assert.ok(way.points.every(([a, b]) => Math.abs(Math.hypot(a, b) - middle) < 0.01));
+      const heading = (angle * Math.PI) / 180;
+      const [a, b] = way.points[0];
+      assert.ok(Math.abs((a - x) * Math.sin(heading) - (b - y) * Math.cos(heading)) < 0.01, 'the road is straight ahead');
+      const last = way.points.at(-1);
+      assert.ok(Math.abs(last[0] + Math.sin((out * Math.PI) / 2) * middle) < 0.01 && Math.abs(last[1] - Math.cos((out * Math.PI) / 2) * middle) < 0.01);
+    }
+    assert.equal(wayRound({ x, y, angle }, [0, 1, 2, 3]).points.length, Math.min(...[0, 1, 2, 3].map((out) => wayRound({ x, y, angle }, [out]).points.length)));
+  }
 });
 
 test('buses that rolled forward in their lanes still answer at their new places after a resize or a new theme', () => {

@@ -202,6 +202,21 @@ test('the long line fits on its lane, and its first bus can always leave', () =>
   }
 });
 
+test('round the flower bed some buses always wait for a way out, and nobody drives over the flowers', () => {
+  for (const level of levels.filter((l) => l.lot?.round)) {
+    const { ways, bed, edge } = level.lot.round;
+    const label = `level ${level.number}`;
+    const inwards = level.cars.filter((car) => car.round);
+    assert.ok(inwards.length >= 2, `${label}: ${inwards.length} face the bed`);
+    assert.ok(ways.length === 4 && ways.every((way) => way.length), `${label}: a way out is open from the start`);
+    const flowers = [0, 45, 90, 135].map((angle) => box(0, 0, angle, bed * 1.8, bed));
+    for (const car of level.cars) {
+      assert.ok(Math.hypot(Math.max(0, Math.abs(car.x) - CAR_TYPES.s.width / 2), Math.max(0, Math.abs(car.y) - CAR_TYPES.s.width / 2)) > edge - 8, `${label}: parked on the road`);
+      if (!car.round) assert.ok(!flowers.some((part) => overlaps(exitCorridor(car), part)), `${label}: over the flowers`);
+    }
+  }
+});
+
 test('a lift brings two or three loads, each of them fitting on the platform', () => {
   for (const level of levels.filter((l) => l.lot?.kind === 'lift')) {
     const { w, h, layers } = level.lot;

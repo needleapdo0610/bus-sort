@@ -42,6 +42,45 @@ function kerb(ctx, draw, look, scale, u, wide = 5) {
   }
 }
 
+// The road round the flower bed with its four ways out, which show wherever nobody is parked on them.
+function paintRoundabout(ctx, lot, lines, tint, look, scale, u, shade) {
+  const { bed, middle } = lot.round;
+  const half = 3.9;
+  const ways = [0, 1, 2, 3].map((i) => (i * Math.PI) / 2);
+  ctx.save();
+  ctx.beginPath();
+  trace(ctx, lines[0]);
+  ctx.clip();
+  ctx.fillStyle = shade(tint.road, -60, 60);
+  ctx.beginPath();
+  ctx.arc(0, 0, (middle + half) * scale, 0, Math.PI * 2);
+  ctx.fill();
+  for (const a of ways) {
+    ctx.save();
+    ctx.rotate(a);
+    ctx.fillRect(0, (middle - half) * scale, 200 * scale, half * 2 * scale);
+    // Arrows on the road show which way everybody goes.
+    ctx.strokeStyle = tint.line;
+    ctx.lineWidth = 0.9 * scale;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    for (const at of [10, 22, 34, 46]) {
+      ctx.beginPath();
+      ctx.moveTo((at - 1.5) * scale, (middle - 1.9) * scale);
+      ctx.lineTo((at + 0.6) * scale, middle * scale);
+      ctx.lineTo((at - 1.5) * scale, (middle + 1.9) * scale);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+  const draw = (c) => { c.moveTo(bed * scale, 0); c.arc(0, 0, bed * scale, 0, Math.PI * 2); };
+  ctx.beginPath();
+  draw(ctx);
+  ctx.fillStyle = shade(tint.garden, -10, 10);
+  ctx.fill();
+  kerb(ctx, draw, look, scale, u);
+}
+
 export function paintLot(ctx, view) {
   const { lot } = view.level;
   if (!lot) return;
@@ -63,13 +102,14 @@ export function paintLot(ctx, view) {
     for (const line of lines) trace(ctx, line);
     ctx.fillStyle = shade(tint.pad, -60, 60);
     ctx.fill('evenodd');
-    if (lines[1]) {
+    if (lot.round) paintRoundabout(ctx, lot, lines, tint, look, scale, u, shade);
+    else if (lines[1]) {
       ctx.beginPath();
       trace(ctx, lines[1]);
       ctx.fillStyle = shade(tint.garden, -20, 20);
       ctx.fill();
     }
-    for (const line of lines) kerb(ctx, (c) => trace(c, line), look, scale, u);
+    for (const line of lot.round ? lines.slice(0, 1) : lines) kerb(ctx, (c) => trace(c, line), look, scale, u);
   }
   if (lot.kind === 'streets') {
     const top = ((view.split ? 0 : view.yardBottom + 6 * u) - originY) / GROUND / scale;
@@ -194,8 +234,8 @@ export function drawLot(view, { turn = 0, sunk = 0, coming = [] } = {}) {
     stage.drawShape('hub', x, y, 0, (turn * Math.PI) / 180, scale, scale, scale, [1, 1, 1]);
   }
   if (lot.kind === 'outline' && lot.lines[1]) {
-    const wide = Math.max(...lot.lines[1].map(([a]) => a)) / 8.6;
-    const long = Math.max(...lot.lines[1].map(([, b]) => b)) / 8.6;
+    const wide = (lot.round?.bed ?? Math.max(...lot.lines[1].map(([a]) => a))) / 8.6;
+    const long = (lot.round?.bed ?? Math.max(...lot.lines[1].map(([, b]) => b))) / 8.6;
     stage.drawShape('hub', x, y, 0, 0, wide * scale, long * scale, Math.min(wide, 1.3) * scale, [1, 1, 1]);
   }
   if (lot.kind === 'lift') {

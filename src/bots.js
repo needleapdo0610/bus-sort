@@ -18,7 +18,9 @@ function chooseWisely(game, options, rng) {
     if (game.status[id] !== STATUS.LOT || !game.isBlocked(id)) return;
     const worth = appeal(id);
     if (!worth) return;
-    const inTheWay = car.blockers.filter((b) => game.status[b] === STATUS.LOT);
+    const standing = (ids) => ids.filter((b) => b !== id && game.status[b] === STATUS.LOT);
+    // Round the flower bed one way out is enough: the one with the fewest buses in it.
+    const inTheWay = [...new Set([...standing(car.blockers), ...(car.round ? game.level.lot.round.ways.map(standing).sort((a, b) => a.length - b.length)[0] : [])])];
     for (const b of inTheWay) opens.set(b, Math.max(opens.get(b) ?? 0, worth / inTheWay.length));
   });
   let best = [];

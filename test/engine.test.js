@@ -155,6 +155,16 @@ test('a bus on the turning table leaves once any one way out is clear, a belt of
   assert.ok(drive(pair, 1).ok && drive(pair, 2).ok && drive(pair, 0).ok && pair.isWon());
 });
 
+test('a bus that faces the flower bed needs one way out, and never waits for itself', () => {
+  const ways = [[0, 1], [2], [1, 2], [1, 2]];
+  const game = new Game({ ...makeLevel([car(0, { round: true }), car(1), car(2), car(3, { round: true, blockers: [0] })], people([0, SEATS], [1, SEATS], [2, SEATS], [3, SEATS])), lot: { kind: 'outline', round: { ways } } });
+  assert.equal(drive(game, 0).reason, 'blocked');
+  assert.ok(drive(game, 1).ok);
+  assert.deepEqual(game.waysRound(0), [0]);
+  assert.equal(drive(game, 3).reason, 'blocked');
+  assert.ok(drive(game, 0).ok && drive(game, 3).ok && drive(game, 2).ok && game.isWon());
+});
+
 test('a bus behind the long line waits until the line is short enough', () => {
   const step = CAR_TYPES.s.length + 3;
   const cars = [car(0, { train: true, place: 0 }), car(1, { train: true, place: 1, blockers: [0] }), car(2, { behind: step })];

@@ -2,7 +2,7 @@
 // long line round the block, and the platform that goes down empty and comes up with its next load.
 import { STATUS } from './engine.js';
 import { CAR_TYPES, carBox, overlaps } from './geometry.js';
-import { lineAhead, poseOnLine } from './lots.js';
+import { lineAhead, poseOnLine, wayRound } from './lots.js';
 
 // Design units per millisecond, as in main.js.
 const ROLL_SPEED = 0.36;
@@ -127,9 +127,13 @@ export class LotMotion {
     return null;
   }
 
-  // The way a bus of the long line drives: along the line to its front.
+  // The way a bus drives before it leaves the car park in a straight line, and where it is heading then: along the long line
+  // to its front, or round the flower bed.
   wayOut(id) {
-    return lineAhead(this.game.level.lot.lane, this.noses.get(id) + this.lengthOf(id) * 0.3);
+    const car = this.game.level.cars[id];
+    if (car.train) return { angle: 270, points: lineAhead(this.game.level.lot.lane, this.noses.get(id) + this.lengthOf(id) * 0.3) };
+    const open = car.round ? this.game.waysRound(id) : [];
+    return open.length ? wayRound(car, open) : null;
   }
 
   // Whether something that is still moving stands in the way of a bus which the rules already let go.

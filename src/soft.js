@@ -68,8 +68,8 @@ export class SoftStage {
   }
 
   drawShape(name, x, y, z, heading, sx, sy, sz, color, { alpha = 1, step = 0, stride = 0 } = {}) {
-    // The tunnels stand over the belt they swallow, and ice over the bus it holds.
-    const over = name === 'tunnel' ? 12 * sy : name === 'ice' || name === 'link' ? 0.5 : 0;
+    // The tunnels stand over the belt they swallow, and ice over the bus it holds. A platform lies under all that stands on it.
+    const over = name === 'tunnel' ? 12 * sy : name === 'platform' ? -sy : name === 'ice' || name === 'link' ? 0.5 : 0;
     this.layers.solid.push({ name, x, y, z, heading, sx, sy, sz, color, alpha, step, stride, near: y + over });
   }
 

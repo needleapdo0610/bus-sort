@@ -111,8 +111,14 @@ export class Game {
     const car = this.level.cars[id];
     if (car.belt) return !beltOf(this.level, car).columns.some((column) => column.every((b) => this.status[b] !== STATUS.LOT));
     if (car.carousel) return !this.level.lot.columns.some((column) => column.every((b) => this.status[b] !== STATUS.LOT));
+    if (car.round && !this.waysRound(id).length) return true;
     if (car.behind !== undefined && this.trainLength() > car.behind + 0.01) return true;
     return car.blockers.some((b) => this.status[b] === STATUS.LOT);
+  }
+
+  // The ways out of the road round the flower bed that are free for this bus. It may be parked in one of them itself.
+  waysRound(id) {
+    return this.level.lot.round.ways.flatMap((way, i) => (way.every((b) => b === id || this.status[b] !== STATUS.LOT) ? [i] : []));
   }
 
   // The line of buses that rolls round the block gets shorter with every one that leaves.

@@ -303,12 +303,12 @@ export class Renderer {
   }
 
   lotPose(car) {
-    return { x: this.originX + car.x * this.scale, y: this.originY + car.y * this.scale * GROUND, z: 0, heading: (car.angle * Math.PI) / 180, scale: this.scale, street: car.street };
+    return { x: this.originX + car.x * this.scale, y: this.originY + car.y * this.scale * GROUND, z: 0, heading: (car.angle * Math.PI) / 180, scale: this.scale, street: car.street, way: car.way };
   }
 
   // The other way round: where in the car park a pose is.
-  lotPlace({ x, y, heading, street }) {
-    return { x: (x - this.originX) / this.scale, y: (y - this.originY) / this.scale / GROUND, angle: (heading * 180) / Math.PI, street };
+  lotPlace({ x, y, heading, street, way }) {
+    return { x: (x - this.originX) / this.scale, y: (y - this.originY) / this.scale / GROUND, angle: (heading * 180) / Math.PI, street, way };
   }
 
   beltShift(beltTime) {
@@ -341,8 +341,6 @@ export class Renderer {
       const { z = 2.2, near = 1, light = 1, hidden = false } = place;
       return { ...pose, z: z * this.scale, scale: this.scale * near, light, hidden };
     }
-    // A bus of the long line follows it to its front before it goes its own way.
-    if (car.train && this.motion) pose.way = this.motion.wayOut(id).map(([x, y]) => ({ x: this.originX + x * this.scale, y: this.originY + y * this.scale * GROUND }));
     return pose;
   }
 
@@ -366,7 +364,10 @@ export class Renderer {
   driveRoute(start, slotIndex, slotCount) {
     const target = this.slotPose(slotIndex, slotCount);
     if (start.street) return this.streetRoute(start, target);
-    if (start.way?.length) return [{ x: start.x, y: start.y }, ...start.way.slice(0, -1), ...this.driveRoute({ ...start.way.at(-1), heading: groundHeading(0, -1) }, slotIndex, slotCount)];
+    if (start.way?.points.length) {
+      const points = start.way.points.map(([x, y]) => this.lotPose({ x, y, angle: start.way.angle }));
+      return [{ x: start.x, y: start.y }, ...points.slice(0, -1).map(({ x, y }) => ({ x, y })), ...this.driveRoute(points.at(-1), slotIndex, slotCount)];
+    }
     const edges = this.around;
     const dx = Math.cos(start.heading);
     const dy = Math.sin(start.heading) * GROUND;
