@@ -3,7 +3,7 @@ import { createRng } from '../src/rng.js';
 
 const last = Number(process.argv[2] ?? 200);
 const FEATURES = {
-  twoRoads: (l) => l.leftCount, mystery: (l) => l.cars.some((c) => c.mystery), garage: (l) => l.garages.length, ice: (l) => l.cars.some((c) => c.ice),
+  belt: (l) => l.belt, mystery: (l) => l.cars.some((c) => c.mystery), garage: (l) => l.garages.length, ice: (l) => l.cars.some((c) => c.ice),
   masks: (l) => l.masks?.length, lock: (l) => l.cars.some((c) => c.keyFor !== undefined), link: (l) => l.cars.some((c) => c.linkedTo !== undefined),
 };
 const bands = {};
