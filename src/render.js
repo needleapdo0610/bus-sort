@@ -3,8 +3,8 @@ import { paintBackdrop } from './backdrop.js';
 import { ENTRY_ROW, LANES, LEFT_ENTRY_ROW, RING_ROWS, STATUS, VIP_SLOT } from './engine.js';
 import { BELT, lotBounds } from './generator.js';
 import { CAR_TYPES, OLD_CAR_SIZES } from './geometry.js';
-import { GROUND, RISE, Stage } from './gl.js';
-import { createShapes } from './models.js';
+import { GROUND, RISE } from './gl.js';
+import { openStage } from './stage.js';
 
 // Sizes and places are written for a screen 588 wide; `u` is how many points one of those takes on this screen.
 export const DESIGN = { width: 588, height: 1280, tools: 142 };
@@ -82,7 +82,7 @@ export class Renderer {
   // The drawing part starts on its first picture, so that layouts can be worked out without a screen.
   get stage() {
     if (!this.glStage) {
-      this.glStage = new Stage(this.canvas, createShapes());
+      this.glStage = openStage(this.canvas);
       this.glStage.onRestore = () => this.paint();
     }
     return this.glStage;

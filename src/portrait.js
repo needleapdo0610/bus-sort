@@ -1,13 +1,12 @@
 import { PALETTE, rgbOf } from './art.js';
-import { Stage } from './gl.js';
-import { createShapes } from './models.js';
+import { openStage } from './stage.js';
 
 export const SOFT_LIGHT = { sky: [1.09, 1.09, 1.1], shade: [0.78, 0.77, 0.9] };
 
 // Single passengers as ordinary pictures, for the places that are drawn with the 2D canvas.
 export function portraits(colors, size) {
   const canvas = document.createElement('canvas');
-  const stage = new Stage(canvas, createShapes(), { clear: true });
+  const stage = openStage(canvas, { clear: true });
   return colors.map((color) => {
     stage.resize(size, size * 1.5, 1);
     const scale = size / 24;

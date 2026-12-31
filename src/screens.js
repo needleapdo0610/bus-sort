@@ -1,8 +1,7 @@
 import { PALETTE, rgbOf } from './art.js';
 import { TIERS, tierOf } from './generator.js';
-import { Stage } from './gl.js';
-import { createShapes } from './models.js';
 import { SOFT_LIGHT } from './portrait.js';
+import { openStage } from './stage.js';
 
 const PAGE_SIZE = 20;
 export const LAST_LEVEL = 9999;
@@ -30,7 +29,7 @@ export function goalList(used) {
 
 // The picture on the title page: a coach, a hatchback and the people waiting for them.
 function paintHomeArt() {
-  const stage = new Stage($('home-art'), createShapes(), { clear: true });
+  const stage = openStage($('home-art'), { clear: true });
   const paint = () => {
     stage.resize(340, 190, Math.min(3, window.devicePixelRatio || 1) * (innerWidth > 480 ? 2 : 1));
     const shadow = stage.picture('shadow', 64, 64, (ctx) => {
