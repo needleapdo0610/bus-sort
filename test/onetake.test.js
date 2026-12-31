@@ -65,7 +65,7 @@ function ride(page, each = () => {}) {
 }
 
 // Where the next level has fewer vehicles, where one was found to freeze, every kind of car park, and well past the hundredth.
-const LEVELS = [10, 20, 26, 33, 36, 48, 50, 51, 63, 77, 101, 110, 123];
+const LEVELS = [10, 17, 20, 26, 33, 36, 48, 50, 51, 63, 77, 101, 110, 123];
 test('levels can be won one after the other, whatever kind of car park comes next', async () => {
   const seen = new Set();
   let together = 0;
